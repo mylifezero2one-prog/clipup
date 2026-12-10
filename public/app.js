@@ -19,7 +19,7 @@ async function api(path,body){
   let r;try{r=await fetch(path,opt)}catch(e){throw new Error("Can't reach the server. Check your connection.")}
   let j={};try{j=await r.json()}catch(e){}
   if(r.status===401){setState({signedIn:false});throw new Error(j.error||"Please sign in.")}
-  if(!r.ok)throw new Error(j.error||"Something went wrong. Try again.");
+  if(!r.ok)throw new Error(j.error||("Something went wrong (error "+r.status+"). Try again."));
   return j}
 /** POST an action; on success update the page, show msg, then run after(). */
 function go(path,body,msg,after){
