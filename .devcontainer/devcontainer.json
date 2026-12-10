@@ -1,0 +1,13 @@
+{
+  "name": "clipup",
+  "image": "mcr.microsoft.com/devcontainers/java:21",
+  "postCreateCommand": "bash -lc 'source /usr/local/sdkman/bin/sdkman-init.sh && sdk install sbt && sbt -batch compile'",
+  "postAttachCommand": "bash -lc 'source /usr/local/sdkman/bin/sdkman-init.sh && sbt run'",
+  "forwardPorts": [9000],
+  "portsAttributes": {
+    "9000": { "label": "clipup website", "onAutoForward": "openBrowser" }
+  },
+  "customizations": {
+    "codespaces": { "openFiles": ["README.md"] }
+  }
+}

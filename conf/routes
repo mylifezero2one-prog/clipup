@@ -1,0 +1,13 @@
+# The ClipUp page
+GET     /                          controllers.Assets.at(path="/public", file="index.html")
+
+# JSON API used by the page
+GET     /api/state                 controllers.ApiController.state(request: Request)
+POST    /api/signup                controllers.ApiController.signup(request: Request)
+POST    /api/login                 controllers.ApiController.login(request: Request)
+POST    /api/logout                controllers.ApiController.logout(request: Request)
+POST    /api/do/:action            controllers.ApiController.doAction(action: String, request: Request)
+POST    /api/offers/:id/:action    controllers.ApiController.offerAction(id: String, action: String, request: Request)
+
+# Static files (style.css, app.js)
+GET     /assets/*file              controllers.Assets.versioned(path="/public", file: Asset)
