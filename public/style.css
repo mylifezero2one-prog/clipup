@@ -160,3 +160,24 @@ body.busy .pill{pointer-events:none;opacity:.7}
 .hist{margin-top:10px}
 body.busy{cursor:progress}
 .vbadge{white-space:nowrap}
+/* ---------- footer and public pages ---------- */
+.foot{max-width:640px;margin:0 auto;padding:0 14px 110px;display:flex;flex-wrap:wrap;gap:6px 16px;justify-content:center;font-size:.8rem}
+.foot a,.agree a,.doc a,.legal a{color:var(--soft)}
+.foot a:hover,.doc a:hover{color:var(--red)}
+.agree{margin-top:10px}
+.legal main{padding-bottom:40px}
+.legal .logo{text-decoration:none;color:var(--ink)}
+.legalnav{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 14px}
+.legalnav a{padding:6px 14px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-weight:600;font-size:.85rem;text-decoration:none;color:var(--ink)}
+.legalnav a.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.doc{padding:18px 20px;line-height:1.6}
+.doc h1{font-size:1.5rem;margin:4px 0}
+.doc h2{font-size:1.1rem;margin:22px 0 6px}
+.doc h3{margin:0 0 6px}
+.doc ul{padding-left:20px}.doc li{margin:4px 0}
+.doc a{color:var(--red)}
+.doc table{width:100%;border-collapse:collapse;font-size:.88rem;display:block;overflow-x:auto}
+.doc th,.doc td{text-align:left;vertical-align:top;padding:8px;border-top:1px solid var(--line)}
+.doc .plans{margin:14px 0}
+.doc a.pill{color:#fff;text-decoration:none;display:inline-block}
+main#m{padding-bottom:24px}

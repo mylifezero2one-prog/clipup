@@ -114,6 +114,8 @@ function pf(o,required){const w=el("label","pick");const pv=el("img");pv.alt="It
 function catSel(v){const s=el("select");CATS.slice(1).forEach(x=>s.appendChild(new Option(x,x)));s.value=v||"Other";s.setAttribute("aria-label","Category");s.style.cssText="width:100%;margin-top:8px";return s}
 function descBox(){const t=el("textarea");t.placeholder="Describe it: condition, size, anything a trader should know";t.maxLength=300;t.setAttribute("aria-label","Description");return t}
 function locLine(p){const near=p.km!=null&&p.km<=5;return el("div","mut loc"+(near?" near":""),"📍 "+(p.place||"Location not shared")+(p.km!=null?" · "+(p.km<1?"under 1 km":p.km.toFixed(1)+" km")+" away · "+p.dir:""))}
+/** "By … you agree to the Terms and …" with real links. */
+function agree(lead,links){const p=el("p","mut small agree",lead);links.forEach(([t,h],i)=>{if(i)p.appendChild(document.createTextNode(i===links.length-1?" and ":", "));const a=el("a","",t);a.href=h;a.target="_blank";a.rel="noopener";p.appendChild(a)});p.appendChild(document.createTextNode("."));return p}
 function goPage(p){page=p;closeMenu();render();scrollTo(0,0)}
 
 /* ---------- links from emails and other sites: #reset=, #verify=, #offers, #idcheck, #plans, #settings ---------- */
@@ -166,6 +168,7 @@ function auth(m){
   else links.append(btn("lnk","Back to sign in",()=>{authMode="signin";render()}));
   c.appendChild(links);
   if(authMode==="signup")c.appendChild(el("p","mut","Usernames: 3 to 20 letters, numbers, dots or underscores. Your email is never shown to other members."));
+  if(authMode!=="forgot")c.appendChild(agree("By continuing, you confirm you're 18 or older and agree to the ",[["Terms","/terms"],["Privacy Policy","/privacy"]]));
   m.appendChild(c)}
 
 /* ---------- sign-up steps (onboarding) ---------- */
@@ -552,7 +555,7 @@ function settings(m){const me=ME();
     if(!S.services.ids){c.appendChild(el("p","mut","ID checks are coming soon."));return}
     if(id.credits>0)c.appendChild(row(btn("pill ok","Start ID check",()=>api("/api/id/start",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message))),
       (id.status==="In Progress"||id.status==="In Review")?btn("pill g","Check my status",()=>api("/api/id/refresh",{}).then(j=>{setState(j);toast(j.me.id.verified?"You're verified! ✅":"Status: "+(j.me.id.status||"waiting"))}).catch(e=>toast(e.message))):null));
-    else c.appendChild(row(btn("pill","Get verified ($1.99)",()=>checkout("idcheck"))))});
+    else{c.appendChild(row(btn("pill","Get verified ($1.99)",()=>checkout("idcheck"))));c.appendChild(agree("By paying, you agree to the ",[["Terms","/terms"],["Refund Policy","/refunds"]]))}});
   sec("Plan",c=>{const pl=me.plan;
     c.appendChild(el("p","",planName(pl.name)+" plan"+(pl.name!=="free"?" · "+(pl.interval==="year"?"yearly":"monthly")+" · "+(pl.cancelling?"ends ":"renews ")+new Date(pl.until-86400000).toLocaleDateString():"")));
     c.appendChild(el("p","mut",pl.active+" of "+pl.limit+(pl.limit===1?" item":" items")+" in use"));
@@ -599,7 +602,8 @@ function plans(m){const me=ME(),cur=me.plan.name;
   card("pro","Pro",planYearly?PRICES.pro_year:PRICES.pro_month,["3 items at once","Item stats: views and offers","Pro badge on your profile","Ads shown"]);
   card("max","Max",planYearly?PRICES.max_year:PRICES.max_month,["5 items at once","No ads","1 free boost every month","Item stats: views and offers","Max badge on your profile"],true);
   m.appendChild(grid);
-  m.appendChild(el("p","mut small","Payments are handled securely by Paddle. Cancel any time in Settings; your plan stays until the paid period ends."));
+  m.appendChild(el("p","mut small","Plans renew automatically until you cancel. Cancel any time in Settings; your plan stays until the paid period ends. Every payment has a 30-day money-back guarantee. Our order process is conducted by our online reseller Paddle.com, the Merchant of Record for all our orders."));
+  m.appendChild(agree("By paying, you agree to the ",[["Terms","/terms"],["Refund Policy","/refunds"]]));
   if(!(S.services&&S.services.paddle))m.appendChild(el("p","dsc","Payments are coming soon."))}
 
 /* ---------- top bar and menu ---------- */

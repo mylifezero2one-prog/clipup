@@ -59,6 +59,9 @@ AI checking, payments, ID checks and ads. After each one, add its settings in Re
    | `APP_URL` | your site's address, e.g. `https://clipup.onrender.com` (add it after the first deploy) |
    | `BREVO_API_KEY`, `MAIL_FROM` | the Brevo key and the sender email you confirmed |
    | `OWNER_EMAIL` | your own email, for the weekly summary |
+   | `LEGAL_NAME` | your real full name (shown on the Terms, Privacy and Contact pages; Paddle checks it matches your Paddle account) |
+   | `LEGAL_ADDRESS` | your postal address, e.g. `House 12, Street 3, Gulberg, Lahore, Pakistan` (shown on the Privacy page) |
+   | `CONTACT_EMAIL` | the email members and Paddle can write to (if empty, `OWNER_EMAIL` is used) |
 
    Render's free plan sleeps after 15 minutes without visitors. For a site that takes payments,
    use the cheapest paid instance so webhooks and the AI checks always run.
@@ -138,6 +141,7 @@ Never in offers, chats, sign-up, settings or payment pages.
 | `app/services/Mailer.java` | Sending emails through Brevo |
 | `app/services/ContentRules.java` | Banned and restricted items |
 | `app/controllers/ApiController.java` | The web addresses the page talks to (`/api/...`, `/photos/...`, `/webhooks/...`) |
+| `conf/legal/` | Text of the public Terms, Privacy, Refund, Contact and Pricing pages |
 | `conf/routes`, `conf/application.conf` | Routes and settings |
 | `Dockerfile` | How Render builds and runs the site |
 

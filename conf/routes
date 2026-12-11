@@ -25,6 +25,13 @@ POST    /webhooks/paddle           controllers.ApiController.paddleWebhook(reque
 + nocsrf
 POST    /webhooks/didit            controllers.ApiController.diditWebhook(request: Request)
 
+# Public pages (no sign-in needed)
+GET     /pricing                   controllers.Pages.show(name = "pricing")
+GET     /terms                     controllers.Pages.show(name = "terms")
+GET     /privacy                   controllers.Pages.show(name = "privacy")
+GET     /refunds                   controllers.Pages.show(name = "refunds")
+GET     /contact                   controllers.Pages.show(name = "contact")
+
 # Item and profile photos
 GET     /photos/:id                controllers.ApiController.photo(id: String)
 
