@@ -1,13 +1,22 @@
 # The ClipUp page
 GET     /                          controllers.Assets.at(path="/public", file="index.html")
 
-# JSON API used by the page
+# Account
 GET     /api/state                 controllers.ApiController.state(request: Request)
 POST    /api/signup                controllers.ApiController.signup(request: Request)
 POST    /api/login                 controllers.ApiController.login(request: Request)
 POST    /api/logout                controllers.ApiController.logout(request: Request)
+POST    /api/forgot                controllers.ApiController.forgot(request: Request)
+POST    /api/reset                 controllers.ApiController.reset(request: Request)
+POST    /api/verify-email          controllers.ApiController.verifyEmail(request: Request)
+
+# Everything a signed-in member does
 POST    /api/do/:action            controllers.ApiController.doAction(action: String, request: Request)
 POST    /api/offers/:id/:action    controllers.ApiController.offerAction(id: String, action: String, request: Request)
+POST    /api/admin/:action         controllers.ApiController.adminAction(action: String, request: Request)
+
+# Item photos
+GET     /photos/:id                controllers.ApiController.photo(id: String)
 
 # Static files (style.css, app.js)
 GET     /assets/*file              controllers.Assets.versioned(path="/public", file: Asset)

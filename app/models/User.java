@@ -5,32 +5,25 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** A trader: either a real account or a built-in demo trader ("bot"). */
+/** A ClipUp member. */
 public class User {
     public String name = "";
-    public String e = "🙂";
+    public String email = "";
+    public boolean emailVerified;
+    public boolean emailOffers = true;
     public String pwHash = "";
     public String salt = "";
-    public boolean bot;
+    /** Goes up when the password changes or the account is suspended, which signs out old sessions. */
+    public int sessionVersion;
     public long joined;
-
-    public boolean verified;
-    public String verifyCode;
+    /** "member" or "admin" */
+    public String role = "member";
+    public boolean banned;
 
     // Location: only the label is shown to others; coordinates are used for distance.
     public String locLabel = "";
     public Double lat;
     public Double lng;
-
-    // Demo traders only: fixed area and distance from the viewer.
-    public String area = "";
-    public Double km;
-    public String dir = "";
-    public int botMonths;
-    public int baseTrades;
-    public double baseRating;
-    public String replyTime = "";
-    public List<Review> baseReviews = new ArrayList<>();
 
     public List<Review> reviews = new ArrayList<>();
     public int cancelled;
@@ -46,9 +39,6 @@ public class User {
     /** Users this person reported; their listings are hidden for them. */
     public Set<String> hidden = new HashSet<>();
 
-    public Long seedAt;
-    public boolean seeded;
-
     public int curIdx() {
         return done != null && done < chain.size() ? done : chain.size() - 1;
     }
@@ -58,6 +48,10 @@ public class User {
     }
 
     public boolean canTrade() {
-        return !chain.isEmpty() && listed && done == null;
+        return !banned && !chain.isEmpty() && listed && done == null;
+    }
+
+    public int trades() {
+        return past + Math.max(chain.size() - 1, 0);
     }
 }
