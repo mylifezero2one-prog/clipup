@@ -13,6 +13,7 @@ POST    /api/verify-email          controllers.ApiController.verifyEmail(request
 
 # Everything a signed-in member does
 POST    /api/do/:action            controllers.ApiController.doAction(action: String, request: Request)
+POST    /api/place                 controllers.ApiController.place(request: Request)
 POST    /api/offers/:id/:action    controllers.ApiController.offerAction(id: String, action: String, request: Request)
 
 # ID check (Didit) and plans (Paddle)

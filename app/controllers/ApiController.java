@@ -19,6 +19,7 @@ import services.DocStore;
 import services.GoogleAuth;
 import services.Mailer;
 import services.Paddle;
+import services.Places;
 import services.Store;
 
 /** The JSON API the clipup page talks to, plus the webhooks Paddle and Didit call. */
@@ -31,10 +32,12 @@ public class ApiController extends Controller {
     private final Paddle paddle;
     private final Didit didit;
     private final Mailer mailer;
+    private final Places places;
     private final ObjectMapper om = new ObjectMapper();
 
     @Inject
-    public ApiController(Store store, GoogleAuth google, Paddle paddle, Didit didit, Mailer mailer) {
+    public ApiController(Store store, GoogleAuth google, Paddle paddle, Didit didit, Mailer mailer, Places places) {
+        this.places = places;
         this.store = store;
         this.google = google;
         this.paddle = paddle;
@@ -112,6 +115,18 @@ public class ApiController extends Controller {
     }
 
     // ---------- ID check ----------
+
+    /** The area name (e.g. "Gulberg, Lahore") for the position from "Use my current location". */
+    public Result place(Http.Request request) {
+        return handle(() -> {
+            user(request);
+            JsonNode b = body(request);
+            double lat = b.path("lat").asDouble(999), lng = b.path("lng").asDouble(999);
+            ObjectNode o = Json.newObject();
+            o.put("label", places.name(lat, lng));
+            return ok(o);
+        });
+    }
 
     /** Starts a paid ID check and returns Didit's page to send the member to. */
     public Result idStart(Http.Request request) {

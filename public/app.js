@@ -192,10 +192,19 @@ function onboarding(m){
 
 /* ---------- location ---------- */
 function locForm(box,done){const i=field("text","Area or city, e.g. Johar Town, Lahore","Your area or city",60);i.value=ME().loc.label;box.appendChild(i);
-  const fin=(lat,lng)=>{const v=i.value.trim()||(lat!=null?"Current location":"");if(!v){toast("Type your area first");return}
-    const body={label:v};if(lat!=null){body.lat=lat;body.lng=lng}doA("location",body,"Location saved",done)};
-  box.appendChild(row(btn("pill","Save",()=>fin(null,null)),btn("pill g","Use my current location",()=>{if(!navigator.geolocation){toast("Location is not available here. Type your area instead.");return}
-    navigator.geolocation.getCurrentPosition(p=>fin(p.coords.latitude,p.coords.longitude),()=>toast("Could not get your location. Type your area instead."),{timeout:8000})})))}
+  let pos=null;// position from "Use my current location", kept until saved
+  i.oninput=()=>{if(!i.value.trim())pos=null};
+  const save=()=>{const v=i.value.trim();if(!v){toast(pos?"Type the name of your area, then tap Save":"Type your area first");i.focus();return}
+    const body={label:v};if(pos){body.lat=pos[0];body.lng=pos[1]}doA("location",body,"Location saved",done)};
+  const here=btn("pill g","Use my current location",()=>{if(!navigator.geolocation){toast("Location is not available here. Type your area instead.");return}
+    here.disabled=true;here.textContent="Finding you…";
+    const reset=()=>{here.disabled=false;here.textContent="Use my current location"};
+    navigator.geolocation.getCurrentPosition(p=>{pos=[p.coords.latitude,p.coords.longitude];
+      api("/api/place",{lat:pos[0],lng:pos[1]}).then(j=>j.label).catch(()=>"").then(name=>{reset();
+        if(name){i.value=name;save()}
+        else{i.value="";i.focus();toast("Got your position, but not the area name. Type your area, then tap Save.")}})},
+      ()=>{reset();toast("Could not get your location. Type your area instead.")},{timeout:10000,maximumAge:600000})});
+  box.appendChild(row(btn("pill","Save",save),here))}
 
 /* ---------- content rules (the server checks these again) ---------- */
 const BAN=[
