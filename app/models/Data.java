@@ -11,4 +11,6 @@ public class Data {
     public List<Offer> offers = new ArrayList<>();
     public List<Report> reports = new ArrayList<>();
     public Map<String, Token> tokens = new LinkedHashMap<>();
+    /** Small site-wide values: weekly summary counters, last summary time. */
+    public Map<String, Long> meta = new LinkedHashMap<>();
 }

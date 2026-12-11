@@ -22,7 +22,7 @@ import org.slf4j.LoggerFactory;
 /**
  * Sends ClipUp's emails through Brevo (free plan: 300 emails a day).
  * Turn it on by setting BREVO_API_KEY, MAIL_FROM and APP_URL. Until then, emails are not sent:
- * they are written to the server log and shown to admins on the Admin page.
+ * they are only written to the server log.
  */
 @Singleton
 public class Mailer {
@@ -33,6 +33,7 @@ public class Mailer {
     private final String apiKey;
     private final String from;
     private final String baseUrl;
+    private final String ownerEmail;
     private final Deque<Mail> outbox = new ArrayDeque<>();
     private final ObjectMapper om = new ObjectMapper();
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
@@ -47,6 +48,7 @@ public class Mailer {
         this.apiKey = get(config, "clipup.brevoKey");
         this.from = get(config, "clipup.mailFrom");
         this.baseUrl = get(config, "clipup.baseUrl").replaceAll("/+$", "");
+        this.ownerEmail = get(config, "clipup.ownerEmail");
         log.info(live() ? "ClipUp email: sending through Brevo as {}" : "ClipUp email: not connected (emails go to the log{})",
             live() ? from : "");
     }
@@ -63,6 +65,11 @@ public class Mailer {
     /** The site's address for links in emails. Uses APP_URL when set. */
     public String baseUrl(String fromRequest) {
         return baseUrl.isEmpty() ? fromRequest : baseUrl;
+    }
+
+    /** Where the weekly summary goes (OWNER_EMAIL). */
+    public String ownerEmail() {
+        return ownerEmail;
     }
 
     public synchronized List<Mail> recent() {

@@ -1,10 +1,11 @@
-# The ClipUp page
+# The clipup page
 GET     /                          controllers.Assets.at(path="/public", file="index.html")
 
 # Account
 GET     /api/state                 controllers.ApiController.state(request: Request)
 POST    /api/signup                controllers.ApiController.signup(request: Request)
 POST    /api/login                 controllers.ApiController.login(request: Request)
+POST    /api/google                controllers.ApiController.google(request: Request)
 POST    /api/logout                controllers.ApiController.logout(request: Request)
 POST    /api/forgot                controllers.ApiController.forgot(request: Request)
 POST    /api/reset                 controllers.ApiController.reset(request: Request)
@@ -13,10 +14,18 @@ POST    /api/verify-email          controllers.ApiController.verifyEmail(request
 # Everything a signed-in member does
 POST    /api/do/:action            controllers.ApiController.doAction(action: String, request: Request)
 POST    /api/offers/:id/:action    controllers.ApiController.offerAction(id: String, action: String, request: Request)
-POST    /api/admin/:action         controllers.ApiController.adminAction(action: String, request: Request)
 
-# Item photos
+# ID check (Didit) and plans (Paddle)
+POST    /api/id/start              controllers.ApiController.idStart(request: Request)
+POST    /api/id/refresh            controllers.ApiController.idRefresh(request: Request)
+POST    /api/plan/manage           controllers.ApiController.managePlan(request: Request)
++ nocsrf
+POST    /webhooks/paddle           controllers.ApiController.paddleWebhook(request: Request)
++ nocsrf
+POST    /webhooks/didit            controllers.ApiController.diditWebhook(request: Request)
+
+# Item and profile photos
 GET     /photos/:id                controllers.ApiController.photo(id: String)
 
-# Static files (style.css, app.js)
+# Static files (style.css, app.js, libraries)
 GET     /assets/*file              controllers.Assets.versioned(path="/public", file: Asset)

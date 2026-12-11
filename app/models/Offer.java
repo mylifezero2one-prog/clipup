@@ -10,6 +10,9 @@ public class Offer {
     public String id = "";
     public String from = "";
     public String to = "";
+    /** The chains the two items belong to. */
+    public String fromChain = "";
+    public String toChain = "";
     public Item fromItem;
     public Item toItem;
     public String msg = "";

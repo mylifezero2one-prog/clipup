@@ -2,26 +2,34 @@ package services;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.typesafe.config.Config;
+import java.time.Instant;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import javax.inject.Inject;
 import javax.inject.Singleton;
+import models.Chain;
 import models.ChatMsg;
 import models.Data;
 import models.Item;
@@ -35,12 +43,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * All of ClipUp's rules. Data is kept in memory for speed and every change is saved to the
+ * All of clipup's rules. Data is kept in memory for speed and every change is saved to the
  * database straight away (see {@link #persist()}). Every public method is synchronized, so
  * two people acting at once can't corrupt anything.
  *
- * This design suits a site with up to a few thousand members. Beyond that, move the rules
- * to SQL queries instead of loading everything into memory.
+ * Moderation runs on its own background thread: listings, profile photos, reports and appeals
+ * are judged by the {@link Judge} (the AI agent) and the result is applied here.
  */
 @Singleton
 public class Store {
@@ -52,7 +60,11 @@ public class Store {
     private static final Pattern EMAIL = Pattern.compile("^[^@\\s]{1,64}@[^@\\s]+\\.[^@\\s]{2,}$");
     private static final long MONTH_MS = 2_592_000_000L;
     private static final long HOUR_MS = 3_600_000L;
+    private static final long DAY_MS = 24 * HOUR_MS;
     private static final int MIN_PASSWORD = 8;
+    private static final int REPORTS_TO_HIDE = 3;
+    private static final int STRIKES_TO_SUSPEND = 3;
+    static final String REPORT_HOLD = "Hidden after several reports while it is reviewed.";
 
     /** Something a signed-in user does. "extra" can carry values back to the page. */
     public interface Action {
@@ -62,32 +74,53 @@ public class Store {
     /** Who a browser session belongs to. */
     public record Login(String name, int version) {}
 
+    /** The site-wide services the page needs to know about. */
+    public record Services(String googleClientId, boolean ids, ObjectNode paddle, String adsClient, String adsSlot) {}
+
     private final ObjectMapper om = new ObjectMapper()
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
         .setSerializationInclusion(JsonInclude.Include.NON_NULL);
     private final DocStore db;
     private final Mailer mailer;
-    private final Set<String> configAdmins;
+    private final Judge judge;
+    private final Paddle paddle;
+    private final Services services;
     private final Data d = new Data();
     /** What each record looked like when last saved, so only changed records are written. */
     private final Map<String, String> saved = new HashMap<>();
     /** Failed sign-ins per name, to slow down password guessing. */
     private final Map<String, long[]> failures = new HashMap<>();
+    private final ExecutorService moderation = Executors.newSingleThreadExecutor(r -> daemon(r, "clipup-moderation"));
+    private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "clipup-timer"));
     /** The site's address for links in emails, set for each request. */
     private String base = "";
 
     @Inject
-    public Store(Config config, JdbcDocStore db, Mailer mailer) {
-        this(config, (DocStore) db, mailer);
+    public Store(Config config, JdbcDocStore db, Mailer mailer, AiJudge judge, Paddle paddle, GoogleAuth google, Didit didit) {
+        this(config, (DocStore) db, mailer, judge, paddle,
+            new Services(google.live() ? google.clientId() : "", didit.live() && paddle.live(),
+                paddle.live() ? paddle.pageConfig() : null, get(config, "clipup.ads.client"), get(config, "clipup.ads.slot")));
+        timer.scheduleAtFixedRate(this::weeklySummary, 1, 60, TimeUnit.MINUTES);
+        timer.scheduleAtFixedRate(this::sweep, 5, 60, TimeUnit.MINUTES);
     }
 
-    public Store(Config config, DocStore db, Mailer mailer) {
+    public Store(Config config, DocStore db, Mailer mailer, Judge judge, Paddle paddle, Services services) {
         this.db = db;
         this.mailer = mailer;
-        String admins = config.hasPath("clipup.admins") ? config.getString("clipup.admins") : "";
-        this.configAdmins = new HashSet<>();
-        for (String a : admins.split(",")) if (!a.isBlank()) configAdmins.add(a.trim().toLowerCase(Locale.ROOT));
+        this.judge = judge;
+        this.paddle = paddle;
+        this.services = services;
         load();
+    }
+
+    private static String get(Config c, String key) {
+        return c.hasPath(key) ? c.getString(key).trim() : "";
+    }
+
+    private static Thread daemon(Runnable r, String name) {
+        Thread t = new Thread(r, name);
+        t.setDaemon(true);
+        return t;
     }
 
     // ---------- loading and saving ----------
@@ -95,7 +128,9 @@ public class Store {
     private void load() {
         try {
             for (Map.Entry<String, String> e : db.loadAll("user").entrySet()) {
-                d.users.put(e.getKey(), om.readValue(e.getValue(), User.class));
+                User u = om.readValue(e.getValue(), User.class);
+                migrate(u);
+                d.users.put(e.getKey(), u);
                 saved.put("user/" + e.getKey(), e.getValue());
             }
             for (Map.Entry<String, String> e : db.loadAll("offer").entrySet()) {
@@ -103,6 +138,7 @@ public class Store {
                 saved.put("offer/" + e.getKey(), e.getValue());
             }
             d.offers.sort(Comparator.comparingLong(o -> o.created));
+            for (Offer o : d.offers) migrate(o);
             for (Map.Entry<String, String> e : db.loadAll("report").entrySet()) {
                 d.reports.add(om.readValue(e.getValue(), Report.class));
                 saved.put("report/" + e.getKey(), e.getValue());
@@ -112,10 +148,50 @@ public class Store {
                 d.tokens.put(e.getKey(), om.readValue(e.getValue(), Token.class));
                 saved.put("token/" + e.getKey(), e.getValue());
             }
+            String meta = db.loadAll("meta").get("site");
+            if (meta != null) {
+                d.meta.putAll(om.readValue(meta, new TypeReference<Map<String, Long>>() { }));
+                saved.put("meta/site", meta);
+            }
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("A saved record could not be read", e);
         }
-        log.info("ClipUp loaded {} members and {} offers", d.users.size(), d.offers.size());
+        persist(); // saves any records changed by migration
+        log.info("clipup loaded {} members and {} offers", d.users.size(), d.offers.size());
+    }
+
+    /** Version 2 had one chain per member; version 3 keeps a list of chains. */
+    private void migrate(User u) {
+        if (u.chain != null) {
+            if (!u.chain.isEmpty()) {
+                Chain c = newChain();
+                c.items.addAll(u.chain);
+                c.goal = u.goal == null ? "" : u.goal;
+                c.want = u.want == null ? "" : u.want;
+                c.listed = u.listed == null || u.listed;
+                c.done = u.done;
+                c.checked = true;
+                u.chains.add(c);
+            }
+            u.onboarded = true;
+        }
+        u.chain = null;
+        u.goal = null;
+        u.want = null;
+        u.listed = null;
+        u.done = null;
+        u.role = null;
+    }
+
+    private void migrate(Offer o) {
+        if (o.fromChain.isEmpty()) {
+            User a = d.users.get(o.from);
+            if (a != null && !a.chains.isEmpty()) o.fromChain = a.chains.get(0).id;
+        }
+        if (o.toChain.isEmpty()) {
+            User b = d.users.get(o.to);
+            if (b != null && !b.chains.isEmpty()) o.toChain = b.chains.get(0).id;
+        }
     }
 
     /** Writes every record that changed since the last save, in one transaction. */
@@ -128,6 +204,7 @@ public class Store {
             for (Offer o : d.offers) current.put("offer/" + o.id, om.writeValueAsString(o));
             for (Report r : d.reports) current.put("report/" + r.id, om.writeValueAsString(r));
             for (Map.Entry<String, Token> e : d.tokens.entrySet()) current.put("token/" + e.getKey(), om.writeValueAsString(e.getValue()));
+            current.put("meta/site", om.writeValueAsString(d.meta));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }
@@ -154,6 +231,10 @@ public class Store {
         return new DocStore.Change(key.substring(0, slash), key.substring(slash + 1), json);
     }
 
+    private void count(String key) {
+        d.meta.merge(key, 1L, Long::sum);
+    }
+
     // ---------- accounts ----------
 
     public synchronized Login signup(JsonNode b, String baseUrl) {
@@ -161,12 +242,9 @@ public class Store {
         String name = str(b, "name", 40).toLowerCase(Locale.ROOT);
         String email = str(b, "email", 120).toLowerCase(Locale.ROOT);
         String pw = b.path("password").asText("");
-        if (!NAME.matcher(name).matches()) {
-            throw new ApiException("Pick a username of 3 to 20 letters, numbers, dots or underscores.");
-        }
+        checkName(name);
         if (!EMAIL.matcher(email).matches()) throw new ApiException("Enter a valid email address.");
         if (pw.length() < MIN_PASSWORD) throw new ApiException("Use a password of at least " + MIN_PASSWORD + " characters.");
-        if (d.users.containsKey(name) || name.equals("you")) throw new ApiException("That username is taken. Try another.");
         if (byEmail(email) != null) throw new ApiException("There is already an account with that email. Try signing in.");
         User u = new User();
         u.name = name;
@@ -174,11 +252,51 @@ public class Store {
         u.salt = Passwords.newSalt();
         u.pwHash = Passwords.hash(pw, u.salt);
         u.joined = System.currentTimeMillis();
-        if (d.users.isEmpty()) u.role = "admin"; // the first member runs the site
         d.users.put(name, u);
         sendVerify(u);
         persist();
         return new Login(name, u.sessionVersion);
+    }
+
+    private void checkName(String name) {
+        if (!NAME.matcher(name).matches()) {
+            throw new ApiException("Pick a username of 3 to 20 letters, numbers, dots or underscores.");
+        }
+        if (d.users.containsKey(name) || name.equals("you") || name.equals("clipup")) {
+            throw new ApiException("That username is taken. Try another.");
+        }
+    }
+
+    /** Signs in (or signs up) with a checked Google account. */
+    public synchronized Login google(GoogleAuth.Person p) {
+        User u = null;
+        for (User x : d.users.values()) if (p.sub().equals(x.googleSub)) u = x;
+        if (u == null && p.emailVerified() && !p.email().isEmpty()) {
+            u = byEmail(p.email());
+            if (u != null) u.googleSub = p.sub(); // link Google to the existing account with that email
+        }
+        if (u == null) {
+            u = new User();
+            u.name = freeName(p.email().contains("@") ? p.email().substring(0, p.email().indexOf('@')) : p.name());
+            u.email = p.email().toLowerCase(Locale.ROOT);
+            u.googleSub = p.sub();
+            u.joined = System.currentTimeMillis();
+            d.users.put(u.name, u);
+        }
+        if (u.banned) throw new ApiException(403, "This account has been suspended. " + u.bannedReason);
+        if (p.emailVerified() && u.email.equalsIgnoreCase(p.email())) u.emailVerified = true;
+        persist();
+        return new Login(u.name, u.sessionVersion);
+    }
+
+    /** A free username made from a Google email or name, e.g. "mharis" or "mharis2". */
+    private String freeName(String seed) {
+        String s = seed.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._]", "");
+        if (s.length() > 16) s = s.substring(0, 16);
+        while (s.length() < 3) s += "x";
+        String n = s;
+        for (int i = 2; d.users.containsKey(n) || n.equals("you") || n.equals("clipup"); i++) n = s + i;
+        return n;
     }
 
     public synchronized Login login(JsonNode b) {
@@ -196,10 +314,13 @@ public class Store {
             g[0]++;
             g[1] = now;
             failures.put(key, g);
+            if (u != null && u.pwHash.isEmpty() && !u.googleSub.isEmpty()) {
+                throw new ApiException("This account signs in with Google. Use Continue with Google.");
+            }
             throw new ApiException("That username and password don't match.");
         }
         failures.remove(key);
-        if (u.banned) throw new ApiException(403, "This account has been suspended. Contact the site admin.");
+        if (u.banned) throw new ApiException(403, "This account has been suspended. " + u.bannedReason);
         return new Login(u.name, u.sessionVersion);
     }
 
@@ -268,7 +389,7 @@ public class Store {
         String token = newToken("verify", u, 48 * HOUR_MS);
         mailer.send(u.email, "Confirm your email for clipup",
             "Hi " + u.name + ",\n\nWelcome to clipup! Confirm your email by opening this link:\n\n" + base + "/#verify=" + token
-                + "\n\nA confirmed email shows a ✅ on your profile, so traders know you're real.\n\nclipup");
+                + "\n\nOnce it's confirmed, clipup can email you about offers and help you reset your password.\n\nclipup");
     }
 
     private void setPassword(User u, String pw) {
@@ -284,20 +405,19 @@ public class Store {
         return null;
     }
 
-    private boolean isAdmin(User u) {
-        return "admin".equals(u.role) || configAdmins.contains(u.name);
-    }
-
     // ---------- the page's view of everything ----------
 
     public synchronized ObjectNode state(String name) {
-        return view(real(name));
+        User me = real(name);
+        if (refreshPlan(me)) persist();
+        return view(me);
     }
 
     /** Runs an action for the signed-in user, saves, and returns the new view. */
     public synchronized ObjectNode act(String name, String baseUrl, JsonNode body, Action a) {
         base = mailer.baseUrl(baseUrl);
         User me = real(name);
+        refreshPlan(me);
         ObjectNode extra = om.createObjectNode();
         a.run(me, body == null ? om.createObjectNode() : body, extra);
         persist();
@@ -314,16 +434,22 @@ public class Store {
     public Action action(String action) {
         switch (action) {
             case "location": return this::setLocation;
-            case "start": return this::startChain;
-            case "add": return this::addItem;
+            case "start": return this::newChainAction;
+            case "outside": return this::outsideSwap;
             case "edit": return this::editItem;
             case "want": return this::setWant;
-            case "pause": return (me, b, x) -> pause(me);
-            case "resume": return (me, b, x) -> resume(me);
+            case "pause": return (me, b, x) -> pause(me, chainOf(me, b));
+            case "resume": return (me, b, x) -> resume(me, chainOf(me, b));
             case "keep": return this::keep;
-            case "delete": return (me, b, x) -> deleteListing(me);
+            case "delete": return (me, b, x) -> deleteListing(me, chainOf(me, b));
+            case "boost": return (me, b, x) -> boost(me, chainOf(me, b));
+            case "appeal": return (me, b, x) -> appeal(me, chainOf(me, b));
+            case "seen": return this::seen;
             case "offer": return this::newOffer;
             case "report": return this::report;
+            case "avatar": return this::avatar;
+            case "onboarded": return (me, b, x) -> me.onboarded = true;
+            case "username": return this::rename;
             case "resendVerify": return (me, b, x) -> resendVerify(me);
             case "email": return this::changeEmail;
             case "password": return this::changePassword;
@@ -335,13 +461,6 @@ public class Store {
 
     public Action offerAction(String id, String action) {
         return (me, b, x) -> offerStep(me, id, action, b);
-    }
-
-    public Action adminAction(String action) {
-        return (me, b, x) -> {
-            if (!isAdmin(me)) throw new ApiException(403, "Only admins can do that.");
-            admin(me, action, b, x);
-        };
     }
 
     public DocStore.Photo photo(String id) {
@@ -358,6 +477,19 @@ public class Store {
         User u = d.users.get(name);
         if (u == null) throw new ApiException("That member no longer exists.");
         return u;
+    }
+
+    private Chain chainOf(User me, JsonNode b) {
+        Chain c = me.chain(str(b, "chain", 20));
+        if (c == null) throw new ApiException("That item no longer exists.");
+        return c;
+    }
+
+    private static Chain newChain() {
+        Chain c = new Chain();
+        c.id = UUID.randomUUID().toString().substring(0, 10);
+        c.created = System.currentTimeMillis();
+        return c;
     }
 
     // ---------- account settings ----------
@@ -380,7 +512,7 @@ public class Store {
     }
 
     private void changePassword(User me, JsonNode b, ObjectNode x) {
-        checkPassword(me, b);
+        if (!me.pwHash.isEmpty()) checkPassword(me, b);
         String pw = b.path("newPassword").asText("");
         if (pw.length() < MIN_PASSWORD) throw new ApiException("Use a password of at least " + MIN_PASSWORD + " characters.");
         setPassword(me, pw);
@@ -392,10 +524,8 @@ public class Store {
     }
 
     private void deleteAccount(User me, JsonNode b, ObjectNode x) {
-        checkPassword(me, b);
-        if (isAdmin(me) && d.users.values().stream().filter(this::isAdmin).count() == 1 && d.users.size() > 1) {
-            throw new ApiException("You're the only admin. Make someone else admin before deleting your account.");
-        }
+        if (!me.pwHash.isEmpty()) checkPassword(me, b);
+        else if (!"DELETE".equals(str(b, "confirm", 10))) throw new ApiException("Type DELETE to confirm.");
         closeOffersOf(me, null);
         d.tokens.values().removeIf(t -> t.user.equals(me.name));
         d.users.remove(me.name);
@@ -405,6 +535,31 @@ public class Store {
         if (!Passwords.matches(b.path("password").asText(""), me.salt, me.pwHash)) {
             throw new ApiException("Your current password isn't right.");
         }
+    }
+
+    /** A Google member can change the username they were given, during sign-up only. */
+    private void rename(User me, JsonNode b, ObjectNode x) {
+        String name = str(b, "name", 40).toLowerCase(Locale.ROOT);
+        if (name.equals(me.name)) return;
+        boolean used = !me.chains.isEmpty() || d.offers.stream().anyMatch(o -> o.involves(me.name));
+        if (me.onboarded || used) throw new ApiException("Your username can't be changed any more.");
+        checkName(name);
+        d.users.remove(me.name);
+        d.tokens.values().forEach(t -> { if (t.user.equals(me.name)) t.user = name; });
+        me.name = name;
+        d.users.put(name, me);
+        x.put("renamed", name);
+    }
+
+    private void avatar(User me, JsonNode b, ObjectNode x) {
+        String p = b.path("photo").asText("");
+        if (p.isEmpty()) {
+            me.photo = "";
+            return;
+        }
+        me.photo = storePhoto(p);
+        String name = me.name, photo = me.photo;
+        later(() -> checkAvatar(name, photo));
     }
 
     // ---------- location ----------
@@ -428,99 +583,170 @@ public class Store {
         }
     }
 
-    // ---------- my chain ----------
+    // ---------- plans ----------
 
-    private void startChain(User me, JsonNode b, ObjectNode x) {
-        if (!me.chain.isEmpty()) throw new ApiException("You already have a chain.");
+    /** Grants Max's monthly boost and pauses extra items after a plan ends. True if anything changed. */
+    private boolean refreshPlan(User me) {
+        boolean changed = false;
+        String plan = me.activePlan(System.currentTimeMillis());
+        if ("max".equals(plan)) {
+            String month = YearMonth.now(ZoneOffset.UTC).toString();
+            if (!month.equals(me.boostMonth)) {
+                me.boostMonth = month;
+                me.boostCredits = 1;
+                changed = true;
+            }
+        }
+        int limit = User.limitFor(plan);
+        List<Chain> live = new ArrayList<>();
+        for (Chain c : me.chains) if (c.active() && c.listed) live.add(c);
+        // keep the oldest ones live; the member can choose others with Pause / Resume
+        for (int i = limit; i < live.size(); i++) {
+            live.get(i).listed = false;
+            closeOffersOfChain(me, live.get(i), null);
+            changed = true;
+        }
+        return changed;
+    }
+
+    private int limit(User me) {
+        return User.limitFor(me.activePlan(System.currentTimeMillis()));
+    }
+
+    private void boost(User me, Chain c) {
+        if (!"max".equals(me.activePlan(System.currentTimeMillis()))) throw new ApiException("Boosts come with the Max plan.");
+        if (me.boostCredits < 1) throw new ApiException("You've used this month's boost. A new one arrives next month.");
+        if (!c.live()) throw new ApiException("Only a listed item can be boosted.");
+        c.boostUntil = System.currentTimeMillis() + DAY_MS;
+        me.boostCredits--;
+    }
+
+    // ---------- my chains ----------
+
+    private void newChainAction(User me, JsonNode b, ObjectNode x) {
+        int limit = limit(me);
+        if (me.activeChains() >= limit) {
+            throw new ApiException(limit == 1
+                ? "You can trade 1 item at a time on the Free plan. Keep or delete your item, or upgrade to Pro for 3."
+                : "You've reached your plan's limit of " + limit + " items. Keep or delete one to add another.");
+        }
+        long live = me.chains.stream().filter(c -> c.active() && c.listed).count();
         String goal = str(b, "goal", 60);
         Item it = readItem(b, goal, true);
-        me.chain.add(it);
-        me.goal = goal;
-        me.want = "";
-        me.listed = true;
-        me.done = null;
+        Chain c = newChain();
+        c.items.add(it);
+        c.goal = goal;
+        c.listed = live < limit;
+        me.chains.add(c);
         String loc = str(b, "loc", 60);
         if (!loc.isEmpty() && !loc.equals(me.locLabel)) {
             me.locLabel = loc;
             me.lat = null;
             me.lng = null;
         }
+        x.put("chain", c.id);
+        queueListing(me, c);
     }
 
-    private void addItem(User me, JsonNode b, ObjectNode x) {
+    /** Records a swap done outside clipup: the chain moves up to the new item. */
+    private void outsideSwap(User me, JsonNode b, ObjectNode x) {
+        Chain c = chainOf(me, b);
+        if (!c.active()) throw new ApiException("That chain is finished. Add a new item instead.");
         Item it = readItem(b, "", true);
-        closeOffersOf(me, "closed");
-        if (me.done != null || me.chain.isEmpty()) {
-            me.past += Math.max(me.chain.size() - 1, 0);
-            me.chain = new ArrayList<>();
-            me.chain.add(it);
-            me.goal = "";
-            me.want = "";
-        } else {
-            me.chain.add(it);
-        }
-        me.done = null;
-        me.listed = true;
+        closeOffersOfChain(me, c, "closed");
+        c.items.add(it);
+        c.want = "";
+        c.checked = false;
+        queueListing(me, c);
     }
 
     private void editItem(User me, JsonNode b, ObjectNode x) {
-        Item cu = me.cur();
-        if (cu == null) throw new ApiException("Start your chain first.");
+        Chain c = chainOf(me, b);
+        Item cu = c.cur();
         String desc = str(b, "desc", 300);
-        String want = b.has("want") ? str(b, "want", 60) : me.want;
+        String want = b.has("want") ? str(b, "want", 60) : c.want;
         boolean restricted = ContentRules.check(cu.item + " " + desc + " " + want, b.path("restrictedOk").asBoolean(false));
         String newPhoto = b.path("photo").asText("");
         if (!newPhoto.isEmpty() && !newPhoto.startsWith("/photos/")) cu.photo = storePhoto(newPhoto);
+        boolean changed = (!newPhoto.isEmpty() && !newPhoto.startsWith("/photos/")) || !desc.equals(cu.desc);
         cu.cat = cat(str(b, "cat", 40));
         cu.desc = desc;
         cu.restricted = restricted;
-        me.want = want;
+        c.want = want;
+        if (changed) {
+            c.checked = false;
+            queueListing(me, c);
+        }
     }
 
     private void setWant(User me, JsonNode b, ObjectNode x) {
+        Chain c = chainOf(me, b);
         String v = str(b, "want", 60);
         String bad = ContentRules.banned(v);
         if (bad != null) throw new ApiException(bad);
-        me.want = v;
+        c.want = v;
     }
 
-    private void pause(User me) {
-        if (me.chain.isEmpty()) throw new ApiException("Start your chain first.");
-        me.listed = false;
-        closeOffersOf(me, null);
+    private void pause(User me, Chain c) {
+        c.listed = false;
+        closeOffersOfChain(me, c, null);
     }
 
-    private void resume(User me) {
-        if (me.done != null) throw new ApiException("Your chain is finished. Add a new item to trade again.");
-        me.listed = true;
+    private void resume(User me, Chain c) {
+        if (!c.active()) throw new ApiException("This chain is finished. Add a new item to trade again.");
+        if (c.listed) return;
+        long live = me.chains.stream().filter(z -> z.active() && z.listed).count();
+        if (live >= limit(me)) {
+            throw new ApiException("Your plan lets you list " + limit(me) + " at a time. Pause another item first, or upgrade.");
+        }
+        c.listed = true;
     }
 
     private void keep(User me, JsonNode b, ObjectNode x) {
+        Chain c = chainOf(me, b);
         int k = b.path("index").asInt(-1);
-        if (me.done != null || k != me.chain.size() - 1 || k < 0) {
-            throw new ApiException("You can only keep the latest item in your chain.");
+        if (c.done != null || k != c.items.size() - 1 || k < 0) {
+            throw new ApiException("You can only keep the latest item in a chain.");
         }
-        me.done = k;
-        me.listed = false;
-        closeOffersOf(me, null);
+        c.done = k;
+        c.listed = false;
+        closeOffersOfChain(me, c, null);
     }
 
-    private void deleteListing(User me) {
-        if (me.chain.isEmpty()) throw new ApiException("There is no listing to delete.");
-        int k = me.curIdx();
-        closeOffersOf(me, null);
-        if (k > 0) {
-            me.chain = new ArrayList<>(me.chain.subList(0, k));
+    private void deleteListing(User me, Chain c) {
+        if (!c.active()) throw new ApiException("That chain is already finished.");
+        closeOffersOfChain(me, c, null);
+        if (c.items.size() > 1) {
+            c.items.remove(c.items.size() - 1);
+            c.checked = true;
         } else {
-            me.chain = new ArrayList<>();
-            me.goal = "";
-            me.want = "";
+            me.chains.remove(c);
         }
-        me.done = null;
-        me.listed = true;
     }
 
-    /** Closes this user's open offers. status null means declined/withdrawn depending on side. */
+    /** Remembers who has seen which listing, for Pro and Max stats. */
+    private void seen(User me, JsonNode b, ObjectNode x) {
+        int n = 0;
+        for (JsonNode id : b.path("ids")) {
+            if (++n > 100) break;
+            String[] parts = id.asText("").split("/", 2);
+            if (parts.length != 2 || parts[0].equals(me.name)) continue;
+            User u = d.users.get(parts[0]);
+            Chain c = u == null ? null : u.chain(parts[1]);
+            if (c != null && c.viewers.size() < 5000) c.viewers.add(me.name);
+        }
+    }
+
+    /** Closes open offers on one chain. status null means declined/withdrawn depending on side. */
+    private void closeOffersOfChain(User u, Chain c, String status) {
+        for (Offer o : d.offers) {
+            if (!o.active()) continue;
+            boolean mine = (o.from.equals(u.name) && o.fromChain.equals(c.id)) || (o.to.equals(u.name) && o.toChain.equals(c.id));
+            if (!mine) continue;
+            o.status = status != null ? status : (o.to.equals(u.name) ? "declined" : "withdrawn");
+        }
+    }
+
     private void closeOffersOf(User u, String status) {
         for (Offer o : d.offers) {
             if (!o.involves(u.name) || !o.active()) continue;
@@ -534,15 +760,19 @@ public class Store {
         String to = str(b, "to", 40);
         User them = user(to);
         if (them == me) throw new ApiException("You can't trade with yourself.");
-        if (me.chain.isEmpty()) throw new ApiException("Start your chain first.");
-        if (me.done != null) throw new ApiException("Your chain is finished. Add a new item to trade again.");
-        if (!me.listed) throw new ApiException("Trading is paused. Tap Resume trading on My chain to make offers.");
-        if (!them.canTrade()) throw new ApiException("That item is no longer available.");
-        Item mine = me.cur(), theirs = them.cur();
+        Chain theirs = them.chain(str(b, "toChain", 20));
+        if (theirs == null || !theirs.live() || them.banned) throw new ApiException("That item is no longer available.");
+        Chain mine = me.chain(str(b, "fromChain", 20));
+        if (mine == null) {
+            List<Chain> live = me.chains.stream().filter(Chain::live).toList();
+            if (live.size() == 1) mine = live.get(0);
+        }
+        if (mine == null) throw new ApiException(me.chains.isEmpty() ? "Add an item first." : "Pick which of your items to offer.");
+        if (!mine.live()) throw new ApiException("That item of yours isn't listed. Resume trading on My chain first.");
+        Item mi = mine.cur(), ti = theirs.cur();
         for (Offer o : d.offers) {
-            if (o.active() && o.from.equals(me.name) && o.to.equals(to)
-                && o.fromItem.item.equals(mine.item) && o.toItem.item.equals(theirs.item)) {
-                throw new ApiException("You already sent " + to + " an offer for this.");
+            if (o.active() && o.from.equals(me.name) && o.fromChain.equals(mine.id) && o.toChain.equals(theirs.id)) {
+                throw new ApiException("You already offered " + to + " a trade for this.");
             }
         }
         String msg = str(b, "msg", 200);
@@ -552,20 +782,23 @@ public class Store {
         o.id = UUID.randomUUID().toString().substring(0, 12);
         o.from = me.name;
         o.to = to;
-        o.fromItem = mine.copy();
-        o.toItem = theirs.copy();
+        o.fromChain = mine.id;
+        o.toChain = theirs.id;
+        o.fromItem = mi.copy();
+        o.toItem = ti.copy();
         o.msg = msg.isEmpty() ? "Fair swap?" : msg;
         o.created = System.currentTimeMillis();
         d.offers.add(o);
+        theirs.offersReceived++;
         notify(them, me.name + " offered you a trade on clipup",
-            me.name + " would like to swap their " + mine.item + " for your " + theirs.item + ".\n\n"
+            me.name + " would like to swap their " + mi.item + " for your " + ti.item + ".\n\n"
                 + "Their message: \"" + o.msg + "\"\n\nSee the offer: " + base + "/#offers");
     }
 
     private void notify(User to, String subject, String text) {
         if (to.emailVerified && to.emailOffers) {
             mailer.send(to.email, subject, "Hi " + to.name + ",\n\n" + text
-                + "\n\nYou get these emails because offer alerts are on. Turn them off on your clipup profile.\n\nclipup");
+                + "\n\nYou get these emails because offer alerts are on. Turn them off in clipup Settings.\n\nclipup");
         }
     }
 
@@ -583,16 +816,18 @@ public class Store {
         boolean needsThem = !action.equals("remove") && !action.equals("withdraw") && !action.equals("decline");
         if (them == null && needsThem) throw new ApiException("That member has left clipup.");
         switch (action) {
-            case "accept":
+            case "accept": {
                 need(iAmTo && "pending".equals(o.status), "This offer can't be accepted any more.");
-                need(me.canTrade() && me.cur().item.equals(o.toItem.item), "You no longer have that item.");
-                need(them.canTrade() && them.cur().item.equals(o.fromItem.item), "They no longer have that item.");
+                Chain myC = me.chain(o.toChain), theirC = them.chain(o.fromChain);
+                need(myC != null && myC.live() && myC.cur().item.equals(o.toItem.item), "You no longer have that item.");
+                need(theirC != null && theirC.live() && theirC.cur().item.equals(o.fromItem.item), "They no longer have that item.");
                 o.status = "accepted";
                 o.acceptedAt = System.currentTimeMillis();
                 notify(them, me.name + " accepted your clipup offer",
                     me.name + " accepted your offer: your " + o.fromItem.item + " for their " + o.toItem.item + ".\n\n"
                         + "Agree on a meetup in a busy public place: " + base + "/#offers");
                 break;
+            }
             case "decline":
                 need(iAmTo && "pending".equals(o.status), "This offer is no longer open.");
                 o.status = "declined";
@@ -662,168 +897,579 @@ public class Store {
     /** Both sides confirmed: each person's chain moves up to the other's item. */
     private void finish(Offer o) {
         User a = user(o.from), b = user(o.to);
-        Item ia = a.cur(), ib = b.cur();
-        boolean aOk = ia != null && a.done == null && ia.item.equals(o.fromItem.item);
-        boolean bOk = ib != null && b.done == null && ib.item.equals(o.toItem.item);
+        Chain ca = a.chain(o.fromChain), cb = b.chain(o.toChain);
+        boolean aOk = ca != null && ca.active() && ca.cur().item.equals(o.fromItem.item);
+        boolean bOk = cb != null && cb.active() && cb.cur().item.equals(o.toItem.item);
         if (!aOk || !bOk) {
             o.status = "closed";
             throw new ApiException("One of the items changed, so this trade was closed.");
         }
-        Item forA = ib.copy();
-        Item forB = ia.copy();
+        Item forA = cb.cur().copy();
+        Item forB = ca.cur().copy();
         forA.who = b.name;
         forA.link = "";
         forB.who = a.name;
         forB.link = "";
         o.status = "done";
         o.doneAt = System.currentTimeMillis();
-        closeOffersOf(a, "closed");
-        closeOffersOf(b, "closed");
-        moveUp(a, forA);
-        moveUp(b, forB);
+        closeOffersOfChain(a, ca, "closed");
+        closeOffersOfChain(b, cb, "closed");
+        moveUp(ca, forA);
+        moveUp(cb, forB);
     }
 
-    private void moveUp(User u, Item got) {
-        u.chain.add(got);
-        u.want = "";
-        u.done = null;
-        u.listed = true;
+    private void moveUp(Chain c, Item got) {
+        c.items.add(got);
+        c.want = "";
+        c.done = null;
+        c.listed = true;
+        c.checked = true; // the item was already checked as the other member's listing
     }
 
     private static void need(boolean ok, String message) {
         if (!ok) throw new ApiException(message);
     }
 
-    // ---------- reports and admin ----------
+    // ---------- reports and moderation ----------
 
     private void report(User me, JsonNode b, ObjectNode x) {
         Report r = new Report();
         r.id = UUID.randomUUID().toString().substring(0, 12);
         r.by = me.name;
         r.u = str(b, "u", 40);
+        r.chain = str(b, "chain", 20);
         r.item = str(b, "item", 60);
         r.reason = str(b, "reason", 60);
         r.note = str(b, "note", 300);
         r.at = System.currentTimeMillis();
-        user(r.u);
-        if (r.u.equals(me.name)) throw new ApiException("You can't report yourself.");
+        User target = user(r.u);
+        if (target == me) throw new ApiException("You can't report yourself.");
+        for (Report z : d.reports) {
+            if (z.by.equals(me.name) && z.u.equals(r.u) && z.chain.equals(r.chain) && z.status.equals("open")) {
+                me.hidden.add(r.u);
+                return; // already reported
+            }
+        }
         d.reports.add(r);
         me.hidden.add(r.u);
+        count("reports");
+        Chain c = target.chain(r.chain);
+        Set<String> reporters = new LinkedHashSet<>();
+        for (Report z : d.reports) {
+            if (z.u.equals(r.u) && z.chain.equals(r.chain) && z.status.equals("open")) reporters.add(z.by);
+        }
+        if (c != null && reporters.size() >= REPORTS_TO_HIDE && !c.hidden) {
+            c.hidden = true;
+            c.hiddenReason = REPORT_HOLD;
+            closeOffersOfChain(target, c, null);
+        }
+        String name = r.u, chain = r.chain;
+        later(() -> reviewReports(name, chain));
     }
 
-    private void admin(User me, String action, JsonNode b, ObjectNode x) {
-        String target = str(b, "u", 40);
-        Report rep = null;
-        String rid = str(b, "report", 20);
-        for (Report r : d.reports) if (r.id.equals(rid)) rep = r;
-        switch (action) {
-            case "dismiss":
-                need(rep != null, "That report doesn't exist.");
-                rep.status = "dismissed";
-                rep.handledBy = me.name;
-                break;
-            case "hideListing": {
-                User u = user(target);
-                u.listed = false;
-                closeOffersOf(u, null);
-                markReports(target, "hidden", me);
-                break;
+    private void appeal(User me, Chain c) {
+        if (!c.hidden) throw new ApiException("This listing isn't hidden.");
+        if (c.appealed) throw new ApiException("You've already appealed. The decision is final.");
+        c.appealed = true;
+        count("appeals");
+        String name = me.name, id = c.id;
+        later(() -> reviewAppeal(name, id));
+    }
+
+    private void queueListing(User me, Chain c) {
+        String name = me.name, id = c.id;
+        later(() -> checkListing(name, id));
+    }
+
+    /** Runs a moderation job on the background thread. */
+    private void later(Runnable job) {
+        moderation.submit(() -> {
+            try {
+                job.run();
+            } catch (Exception e) {
+                log.warn("Moderation job failed", e);
             }
-            case "ban": {
-                User u = user(target);
-                need(u != me && !isAdmin(u), "You can't suspend an admin.");
-                u.banned = true;
-                u.listed = false;
-                u.sessionVersion++;
-                closeOffersOf(u, null);
-                markReports(target, "banned", me);
-                break;
+        });
+    }
+
+    /**
+     * Catches up on moderation that couldn't run earlier (the AI service was off or didn't answer):
+     * unchecked listings, open reports and undecided appeals. Runs every hour.
+     */
+    synchronized void sweep() {
+        if (!judge.live()) return;
+        Set<String> reported = new LinkedHashSet<>();
+        for (Report r : d.reports) if (r.status.equals("open")) reported.add(r.u + "/" + r.chain);
+        for (String k : reported) {
+            String[] p = k.split("/", 2);
+            later(() -> reviewReports(p[0], p[1]));
+        }
+        for (User u : d.users.values()) {
+            if (u.banned) continue;
+            for (Chain c : u.chains) {
+                String name = u.name, id = c.id;
+                if (c.active() && !c.checked) later(() -> checkListing(name, id));
+                if (c.hidden && c.appealed && !c.appealDecided) later(() -> reviewAppeal(name, id));
             }
-            case "unban":
-                user(target).banned = false;
-                break;
-            case "makeAdmin": {
-                User u = user(target);
-                need(!u.banned, "Unsuspend this member first.");
-                u.role = "admin";
-                break;
-            }
-            case "resetPassword": {
-                User u = user(target);
-                need(u != me, "Use Change password on your own profile.");
-                String temp = Passwords.tempPassword();
-                setPassword(u, temp);
-                x.put("tempPassword", temp);
-                break;
-            }
-            default:
-                throw new ApiException(404, "Unknown action");
         }
     }
 
-    private void markReports(String target, String status, User admin) {
-        for (Report r : d.reports) {
-            if (r.u.equals(target) && r.status.equals("open")) {
-                r.status = status;
-                r.handledBy = admin.name;
-            }
+    /** For tests: waits until queued moderation jobs are done. */
+    void drainModeration() throws Exception {
+        moderation.submit(() -> { }).get(30, TimeUnit.SECONDS);
+    }
+
+    private Judge.Photo photoFor(String id) {
+        if (id == null || id.isEmpty()) return null;
+        DocStore.Photo p = db.getPhoto(id);
+        return p == null ? null : new Judge.Photo(p.mime(), p.data());
+    }
+
+    private static String listingText(Chain c) {
+        Item it = c.cur();
+        return "Item: " + it.item + "\nCategory: " + it.cat + "\nDescription: " + it.desc
+            + "\nLooking for: " + c.want + "\nGoal: " + c.goal + (it.restricted ? "\n(Member confirmed it is a display/collectible blade.)" : "");
+    }
+
+    private String history(User u) {
+        return "Member for " + ((System.currentTimeMillis() - u.joined) / DAY_MS) + " days, " + u.trades()
+            + " completed trades, " + u.reviews.size() + " reviews, " + u.cancelled + " cancelled trades, "
+            + u.strikes + " earlier moderation strikes, ID verified: " + (u.idVerified ? "yes" : "no") + ".";
+    }
+
+    private void checkListing(String name, String chainId) {
+        String text, photo;
+        synchronized (this) {
+            User u = d.users.get(name);
+            Chain c = u == null ? null : u.chain(chainId);
+            if (c == null || c.checked || c.cur() == null) return;
+            text = listingText(c);
+            photo = c.cur().photo;
         }
+        if (!judge.live()) {
+            markChecked(name, chainId, photo);
+            return;
+        }
+        Judge.Verdict v = judge.listing(text, photoFor(photo));
+        if (v == null) return; // the AI service didn't answer; checked again on the next change
+        synchronized (this) {
+            User u = d.users.get(name);
+            Chain c = u == null ? null : u.chain(chainId);
+            if (c == null || c.cur() == null || !photo.equals(c.cur().photo)) return;
+            c.checked = true;
+            count("checked");
+            apply(u, c, v);
+            persistQuietly();
+        }
+    }
+
+    private synchronized void markChecked(String name, String chainId, String photo) {
+        User u = d.users.get(name);
+        Chain c = u == null ? null : u.chain(chainId);
+        if (c != null && c.cur() != null && photo.equals(c.cur().photo)) {
+            c.checked = true;
+            persistQuietly();
+        }
+    }
+
+    private void checkAvatar(String name, String photoId) {
+        if (!judge.live()) return;
+        Judge.Verdict v = judge.profilePhoto(photoFor(photoId));
+        if (v == null || v.action().equals("allow")) return;
+        synchronized (this) {
+            User u = d.users.get(name);
+            if (u == null || !photoId.equals(u.photo)) return;
+            u.photo = "";
+            strike(u, "Your profile photo was removed: " + v.reason());
+            persistQuietly();
+        }
+    }
+
+    private void reviewReports(String name, String chainId) {
+        String text, photo, reports, hist;
+        synchronized (this) {
+            User u = d.users.get(name);
+            Chain c = u == null ? null : u.chain(chainId);
+            StringBuilder sb = new StringBuilder();
+            for (Report r : d.reports) {
+                if (r.u.equals(name) && r.chain.equals(chainId) && r.status.equals("open")) {
+                    sb.append("- by ").append(r.by).append(": ").append(r.reason)
+                        .append(r.note.isEmpty() ? "" : " (\"" + r.note + "\")").append('\n');
+                }
+            }
+            if (u == null || sb.length() == 0) return;
+            text = c == null || c.cur() == null ? "(listing no longer exists)" : listingText(c);
+            photo = c == null || c.cur() == null ? null : c.cur().photo;
+            reports = sb.toString();
+            hist = history(u);
+        }
+        if (!judge.live()) return; // without the AI agent, only the 3-report rule applies
+        Judge.Verdict v = judge.reports(text, photoFor(photo), reports, hist);
+        if (v == null) return;
+        synchronized (this) {
+            User u = d.users.get(name);
+            if (u == null) return;
+            Chain c = u.chain(chainId);
+            String status = v.action().equals("allow") ? "dismissed" : v.action().equals("hide") ? "hidden" : "banned";
+            for (Report r : d.reports) {
+                if (r.u.equals(name) && r.chain.equals(chainId) && r.status.equals("open")) {
+                    r.status = status;
+                    r.handledBy = "agent";
+                }
+            }
+            if (v.action().equals("allow")) {
+                if (c != null && c.hidden && REPORT_HOLD.equals(c.hiddenReason)) {
+                    c.hidden = false;
+                    c.hiddenReason = "";
+                    count("restored");
+                }
+            } else if (c != null) {
+                apply(u, c, v);
+            } else if (v.action().equals("suspend")) {
+                suspend(u, v.reason());
+            }
+            persistQuietly();
+        }
+    }
+
+    private void reviewAppeal(String name, String chainId) {
+        String text, photo, reason, hist;
+        synchronized (this) {
+            User u = d.users.get(name);
+            Chain c = u == null ? null : u.chain(chainId);
+            if (c == null || !c.hidden || c.cur() == null) return;
+            text = listingText(c);
+            photo = c.cur().photo;
+            reason = c.hiddenReason;
+            hist = history(u);
+        }
+        if (!judge.live()) return; // stays hidden until the AI agent is connected
+        Judge.Verdict v = judge.appeal(text, photoFor(photo), reason, hist);
+        if (v == null) return;
+        synchronized (this) {
+            User u = d.users.get(name);
+            Chain c = u == null ? null : u.chain(chainId);
+            if (c == null) return;
+            c.appealDecided = true;
+            if (v.action().equals("allow")) {
+                c.hidden = false;
+                c.hiddenReason = "";
+                if (u.strikes > 0) u.strikes--;
+                count("restored");
+                notifyAlways(u, "Your clipup listing is back", "Good news: after your appeal, your listing \""
+                    + c.cur().item + "\" is visible again.");
+            } else {
+                c.hiddenReason = (v.reason().isEmpty() ? c.hiddenReason : v.reason()) + " The appeal was reviewed; this decision is final.";
+            }
+            persistQuietly();
+        }
+    }
+
+    /** Applies a hide/suspend verdict to a listing. */
+    private void apply(User u, Chain c, Judge.Verdict v) {
+        if (v.action().equals("allow")) return;
+        String reason = v.reason().isEmpty() ? "It breaks clipup's trading rules." : v.reason();
+        c.hidden = true;
+        c.hiddenReason = reason;
+        c.appealed = false;
+        c.appealDecided = false;
+        closeOffersOfChain(u, c, null);
+        count("hidden");
+        if (v.action().equals("suspend")) suspend(u, reason);
+        else strike(u, "Your listing \"" + c.cur().item + "\" was hidden: " + reason
+            + "\n\nIf you think this is a mistake, open My chain on clipup and tap Appeal.");
+    }
+
+    private void strike(User u, String message) {
+        u.strikes++;
+        if (u.strikes >= STRIKES_TO_SUSPEND) {
+            suspend(u, "Several of your listings broke clipup's rules.");
+        } else {
+            notifyAlways(u, "A note about your clipup account", message);
+        }
+    }
+
+    private void suspend(User u, String reason) {
+        if (u.banned) return;
+        u.banned = true;
+        u.bannedReason = reason;
+        u.sessionVersion++;
+        closeOffersOf(u, null);
+        for (Chain c : u.chains) c.listed = false;
+        count("suspended");
+        notifyAlways(u, "Your clipup account was suspended", "Your account was suspended: " + reason);
+    }
+
+    private void notifyAlways(User u, String subject, String text) {
+        if (!u.email.isEmpty()) mailer.send(u.email, subject, "Hi " + u.name + ",\n\n" + text + "\n\nclipup");
+    }
+
+    private void persistQuietly() {
+        try {
+            persist();
+        } catch (RuntimeException e) {
+            log.warn("Saving after moderation failed; will retry with the next change", e);
+        }
+    }
+
+    /** Once a week, emails the owner a short report. Nothing for them to do. */
+    synchronized void weeklySummary() {
+        try {
+            long now = System.currentTimeMillis();
+            long last = d.meta.getOrDefault("lastSummary", 0L);
+            if (last == 0) {
+                d.meta.put("lastSummary", now);
+                persistQuietly();
+                return;
+            }
+            if (now - last < 7 * DAY_MS) return;
+            if (!mailer.ownerEmail().isEmpty()) {
+                long members = d.users.size();
+                long live = d.users.values().stream().mapToLong(u -> u.chains.stream().filter(Chain::live).count()).sum();
+                long paid = d.users.values().stream().filter(u -> !"free".equals(u.activePlan(now))).count();
+                long verified = d.users.values().stream().filter(u -> u.idVerified).count();
+                mailer.send(mailer.ownerEmail(), "clipup weekly summary",
+                    "Hi,\n\nHere's clipup's week. No action is needed.\n\n"
+                        + "Members: " + members + "\nLive listings: " + live + "\nPaid members (Pro/Max): " + paid
+                        + "\nID-verified members: " + verified + "\n\nModeration this week:\n"
+                        + "- Listings checked: " + d.meta.getOrDefault("checked", 0L) + "\n"
+                        + "- Reports received: " + d.meta.getOrDefault("reports", 0L) + "\n"
+                        + "- Listings hidden: " + d.meta.getOrDefault("hidden", 0L) + "\n"
+                        + "- Appeals: " + d.meta.getOrDefault("appeals", 0L) + "\n"
+                        + "- Listings restored: " + d.meta.getOrDefault("restored", 0L) + "\n"
+                        + "- Accounts suspended: " + d.meta.getOrDefault("suspended", 0L) + "\n"
+                        + (judge.live() ? "" : "\nNote: the AI moderation agent isn't connected, so only the fixed rules ran.\n")
+                        + "\nclipup");
+            }
+            for (String k : List.of("checked", "reports", "hidden", "appeals", "restored", "suspended")) d.meta.remove(k);
+            d.meta.put("lastSummary", now);
+            persistQuietly();
+        } catch (Exception e) {
+            log.warn("Weekly summary failed", e);
+        }
+    }
+
+    // ---------- payments (Paddle) ----------
+
+    /** Who to send to Paddle's portal: [customer id, subscription id]. */
+    public synchronized String[] paddleIds(String name) {
+        User u = real(name);
+        return new String[] {u.paddleCustomer, u.paddleSubscription};
+    }
+
+    /** Applies a verified Paddle webhook event. */
+    public synchronized void paddleEvent(JsonNode e) {
+        String type = e.path("event_type").asText("");
+        JsonNode data = e.path("data");
+        String userName = data.path("custom_data").path("user").asText("");
+        User u = d.users.get(userName);
+        if (u == null) {
+            log.warn("Paddle event {} for unknown member '{}'", type, userName);
+            return;
+        }
+        String eventKey = "paddle:" + e.path("event_id").asText(data.path("id").asText("") + ":" + type);
+        if (d.meta.containsKey(eventKey)) return; // already handled
+        if (type.equals("transaction.completed")) {
+            for (JsonNode it : data.path("items")) {
+                if ("idcheck".equals(paddle.productFor(it.path("price").path("id").asText("")))) {
+                    u.idCredits += 2; // one check and one free retry
+                    count("idPurchases");
+                }
+            }
+            if (!data.path("customer_id").asText("").isEmpty()) u.paddleCustomer = data.path("customer_id").asText();
+        } else if (type.startsWith("subscription.")) {
+            String product = null;
+            for (JsonNode it : data.path("items")) {
+                String p = paddle.productFor(it.path("price").path("id").asText(""));
+                if (p != null && !p.equals("idcheck")) product = p;
+            }
+            String status = data.path("status").asText("");
+            u.paddleCustomer = data.path("customer_id").asText(u.paddleCustomer);
+            u.paddleSubscription = data.path("id").asText(u.paddleSubscription);
+            if (product != null && (status.equals("active") || status.equals("trialing") || status.equals("past_due"))) {
+                String[] pi = product.split("_");
+                u.plan = pi[0];
+                u.planInterval = pi[1];
+                long ends = time(data.path("current_billing_period").path("ends_at").asText(""));
+                u.planUntil = ends > 0 ? ends + DAY_MS : System.currentTimeMillis() + 32 * DAY_MS;
+                u.planCancelling = "cancel".equals(data.path("scheduled_change").path("action").asText(""));
+            } else if (status.equals("canceled") || status.equals("paused")) {
+                u.planUntil = Math.min(u.planUntil, System.currentTimeMillis());
+                u.planCancelling = false;
+            }
+            refreshPlan(u);
+        }
+        d.meta.put(eventKey, System.currentTimeMillis());
+        long cutoff = System.currentTimeMillis() - 60 * DAY_MS;
+        d.meta.entrySet().removeIf(en -> en.getKey().startsWith("paddle:") && en.getValue() < cutoff);
+        persist();
+    }
+
+    private static long time(String iso) {
+        try {
+            return Instant.parse(iso).toEpochMilli();
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    // ---------- ID checks (Didit) ----------
+
+    /** Uses one paid attempt; returns the vendor reference to give Didit. */
+    public synchronized String reserveIdCheck(String name) {
+        User u = real(name);
+        if (u.idVerified) throw new ApiException("You're already verified.");
+        if (u.idCredits < 1) throw new ApiException("Buy an ID check first ($1.99).");
+        u.idCredits--;
+        u.idStatus = "Starting";
+        persist();
+        return u.name;
+    }
+
+    /** Gives the attempt back when Didit couldn't start a session. */
+    public synchronized void refundIdCheck(String name) {
+        User u = d.users.get(name);
+        if (u == null) return;
+        u.idCredits++;
+        u.idStatus = "";
+        persist();
+    }
+
+    public synchronized void idSessionStarted(String name, String sessionId) {
+        User u = d.users.get(name);
+        if (u == null) return;
+        u.idSession = sessionId;
+        u.idStatus = "In Progress";
+        persist();
+    }
+
+    public synchronized String idSession(String name) {
+        return real(name).idSession;
+    }
+
+    /** Applies a result from Didit (webhook or status check). */
+    public synchronized void idResult(String name, String sessionId, String status) {
+        User u = d.users.get(name);
+        if (u == null || status == null || !sessionId.equals(u.idSession)) return;
+        u.idStatus = status;
+        if (status.equals("Approved") && !u.idVerified) {
+            u.idVerified = true;
+            u.idVerifiedAt = System.currentTimeMillis();
+            notifyAlways(u, "You're verified on clipup", "Your ID check passed. The ✅ Verified badge now shows on your profile.");
+        }
+        persist();
     }
 
     // ---------- building the page's view ----------
 
     private ObjectNode view(User me) {
+        long now = System.currentTimeMillis();
         ObjectNode v = om.createObjectNode();
         v.put("signedIn", true);
+        String plan = me.activePlan(now);
+        boolean stats = !plan.equals("free");
 
         ObjectNode m = v.putObject("me");
         m.put("name", me.name);
+        m.put("photo", photoUrl(me.photo));
         m.put("email", me.email);
         m.put("emailVerified", me.emailVerified);
         m.put("emailOffers", me.emailOffers);
-        m.put("admin", isAdmin(me));
+        m.put("google", !me.googleSub.isEmpty());
+        m.put("hasPassword", !me.pwHash.isEmpty());
+        m.put("onboarded", me.onboarded);
+        m.put("canRename", !me.onboarded && me.chains.isEmpty());
         m.put("mailLive", mailer.live());
         ObjectNode loc = m.putObject("loc");
         loc.put("label", me.locLabel);
         if (me.lat != null) loc.put("lat", me.lat);
         if (me.lng != null) loc.put("lng", me.lng);
-        ArrayNode chain = m.putArray("chain");
-        for (Item it : me.chain) chain.add(item(it));
-        m.put("goal", me.goal);
-        m.put("want", me.want);
-        m.put("listed", me.listed);
-        if (me.done != null) m.put("done", me.done); else m.putNull("done");
-        m.put("curIdx", me.curIdx());
+        ObjectNode pl = m.putObject("plan");
+        pl.put("name", plan);
+        pl.put("interval", plan.equals("free") ? "" : me.planInterval);
+        pl.put("until", plan.equals("free") ? 0 : me.planUntil);
+        pl.put("cancelling", me.planCancelling);
+        pl.put("limit", User.limitFor(plan));
+        pl.put("active", me.activeChains());
+        pl.put("boosts", plan.equals("max") ? me.boostCredits : 0);
+        pl.put("manage", !me.paddleSubscription.isEmpty());
+        ObjectNode id = m.putObject("id");
+        id.put("verified", me.idVerified);
+        id.put("credits", me.idCredits);
+        id.put("status", me.idStatus);
+        ArrayNode chains = m.putArray("chains");
+        List<Chain> mine = new ArrayList<>(me.chains);
+        mine.sort(Comparator.comparing((Chain c) -> !c.active()).thenComparingLong(c -> c.created));
+        for (Chain c : mine) {
+            ObjectNode j = chains.addObject();
+            j.put("id", c.id);
+            ArrayNode items = j.putArray("items");
+            for (Item it : c.items) items.add(item(it));
+            j.put("goal", c.goal);
+            j.put("want", c.want);
+            j.put("listed", c.listed);
+            if (c.done != null) j.put("done", c.done); else j.putNull("done");
+            j.put("curIdx", c.curIdx());
+            j.put("active", c.active());
+            j.put("hidden", c.hidden);
+            j.put("hiddenReason", c.hiddenReason);
+            j.put("appealed", c.appealed);
+            j.put("appealDecided", c.appealDecided);
+            j.put("boosted", c.boostUntil > now);
+            if (stats) {
+                j.put("views", c.viewers.size());
+                j.put("offers", c.offersReceived);
+            }
+        }
+
+        ObjectNode sv = v.putObject("services");
+        sv.put("google", services.googleClientId());
+        sv.put("ids", services.ids());
+        if (services.paddle() != null) sv.set("paddle", services.paddle());
+        if (!plan.equals("max") && !services.adsClient().isEmpty()) {
+            sv.putObject("ads").put("client", services.adsClient()).put("slot", services.adsSlot());
+        }
 
         Set<String> people = new LinkedHashSet<>();
         people.add(me.name);
 
-        ArrayNode ts = v.putArray("traders");
+        record Live(User u, Chain c) {}
+        List<Live> live = new ArrayList<>();
         for (User u : d.users.values()) {
-            if (u == me || !u.canTrade() || me.hidden.contains(u.name)) continue;
-            ObjectNode t = item(u.cur());
+            if (u == me || u.banned || me.hidden.contains(u.name)) continue;
+            for (Chain c : u.chains) if (c.live()) live.add(new Live(u, c));
+        }
+        live.sort(Comparator.comparing((Live l) -> l.c().boostUntil <= now).thenComparing(l -> -l.c().created));
+        ArrayNode ts = v.putArray("traders");
+        for (Live l : live) {
+            ObjectNode t = item(l.c().cur());
             ts.add(t);
-            t.put("u", u.name);
-            t.put("want", u.want.isEmpty() ? "Open to offers" : u.want);
-            t.put("steps", u.curIdx());
-            ArrayNode ph = t.putArray("chain");
-            for (int i = 0; i <= u.curIdx(); i++) ph.add(photoUrl(u.chain.get(i).photo));
-            people.add(u.name);
+            t.put("u", l.u().name);
+            t.put("chain", l.c().id);
+            t.put("want", l.c().want.isEmpty() ? "Open to offers" : l.c().want);
+            t.put("steps", l.c().curIdx());
+            t.put("boosted", l.c().boostUntil > now);
+            t.put("created", l.c().created);
+            ArrayNode ph = t.putArray("history");
+            for (int i = 0; i <= l.c().curIdx(); i++) ph.add(photoUrl(l.c().items.get(i).photo));
+            people.add(l.u().name);
         }
 
-        List<Offer> mine = new ArrayList<>();
+        List<Offer> offers = new ArrayList<>();
         for (Offer o : d.offers) {
-            if (o.involves(me.name) && !o.hiddenFor.contains(me.name)) mine.add(o);
+            if (o.involves(me.name) && !o.hiddenFor.contains(me.name)) offers.add(o);
         }
-        mine.sort(Comparator.comparingLong((Offer o) -> o.created).reversed());
+        offers.sort(Comparator.comparingLong((Offer o) -> o.created).reversed());
         ArrayNode os = v.putArray("offers");
-        for (Offer o : mine) {
+        for (Offer o : offers) {
             boolean out = o.from.equals(me.name);
             Item my = out ? o.fromItem : o.toItem, their = out ? o.toItem : o.fromItem;
             ObjectNode j = os.addObject();
             j.put("id", o.id);
             j.put("dir", out ? "out" : "in");
             j.put("who", o.other(me.name));
+            j.put("myChain", out ? o.fromChain : o.toChain);
+            j.put("theirChain", out ? o.toChain : o.fromChain);
             j.put("theirItem", their.item);
             j.put("theirPhoto", photoUrl(their.photo));
             j.put("myItem", my.item);
@@ -856,54 +1502,7 @@ public class Store {
             User u = d.users.get(n);
             if (u != null) ps.set(n, profile(u, me));
         }
-
-        if (isAdmin(me)) v.set("admin", adminView());
         return v;
-    }
-
-    private ObjectNode adminView() {
-        ObjectNode a = om.createObjectNode();
-        ArrayNode reps = a.putArray("reports");
-        List<Report> rs = new ArrayList<>(d.reports);
-        rs.sort(Comparator.comparingLong((Report r) -> r.at).reversed());
-        int shown = 0;
-        for (Report r : rs) {
-            if (!r.status.equals("open") && shown >= 20) continue;
-            ObjectNode j = om.valueToTree(r);
-            User u = d.users.get(r.u);
-            j.put("count", (int) d.reports.stream().filter(z -> z.u.equals(r.u)).count());
-            j.put("banned", u != null && u.banned);
-            j.put("exists", u != null);
-            if (u != null && u.cur() != null) j.put("photo", photoUrl(u.cur().photo));
-            reps.add(j);
-            if (!r.status.equals("open")) shown++;
-        }
-        ArrayNode us = a.putArray("users");
-        List<User> all = new ArrayList<>(d.users.values());
-        all.sort(Comparator.comparingLong((User u) -> u.joined).reversed());
-        for (User u : all.subList(0, Math.min(300, all.size()))) {
-            ObjectNode j = us.addObject();
-            j.put("name", u.name);
-            j.put("email", u.email);
-            j.put("verified", u.emailVerified);
-            j.put("joined", u.joined);
-            j.put("trades", u.trades());
-            j.put("listed", u.canTrade());
-            j.put("banned", u.banned);
-            j.put("admin", isAdmin(u));
-            j.put("reports", (int) d.reports.stream().filter(z -> z.u.equals(u.name)).count());
-        }
-        a.put("members", d.users.size());
-        a.put("listings", d.users.values().stream().filter(User::canTrade).count());
-        a.put("doneTrades", d.offers.stream().filter(o -> "done".equals(o.status)).count());
-        a.put("mailLive", mailer.live());
-        if (!mailer.live()) {
-            ArrayNode ob = a.putArray("outbox");
-            for (Mailer.Mail mail : mailer.recent()) {
-                ob.addObject().put("to", mail.to()).put("subject", mail.subject()).put("text", mail.text()).put("at", mail.at());
-            }
-        }
-        return a;
     }
 
     private ObjectNode item(Item it) {
@@ -923,25 +1522,33 @@ public class Store {
     }
 
     private ObjectNode profile(User u, User viewer) {
+        long now = System.currentTimeMillis();
         ObjectNode p = om.createObjectNode();
         p.put("n", u.name);
+        p.put("photo", photoUrl(u.photo));
         p.put("me", u == viewer);
-        p.put("m", (int) ((System.currentTimeMillis() - u.joined) / MONTH_MS));
+        p.put("m", (int) ((now - u.joined) / MONTH_MS));
+        p.put("days", (int) ((now - u.joined) / DAY_MS));
         double sum = 0;
         for (Review r : u.reviews) sum += r.s;
-        double rating = u.reviews.isEmpty() ? 0 : sum / u.reviews.size();
         p.put("t", u.trades());
         p.put("c", u.cancelled);
-        p.put("r", Math.round(rating * 10) / 10.0);
+        p.put("r", u.reviews.isEmpty() ? 0 : Math.round(sum / u.reviews.size() * 10) / 10.0);
         p.put("rc", u.reviews.size());
-        p.put("v", u.emailVerified);
+        p.put("v", u.idVerified);
+        String plan = u.activePlan(now);
+        if (!plan.equals("free")) p.put("plan", plan);
         ArrayNode rv = p.putArray("rv");
-        for (int i = 0; i < Math.min(5, u.reviews.size()); i++) {
+        for (int i = 0; i < Math.min(10, u.reviews.size()); i++) {
             Review r = u.reviews.get(i);
             ArrayNode row = rv.addArray();
             row.add(r.u);
             row.add(r.c);
             row.add(r.s);
+        }
+        ArrayNode items = p.putArray("items");
+        for (Chain c : u.chains) {
+            if (c.live() || (u == viewer && c.active())) items.addObject().put("item", c.cur().item).put("photo", photoUrl(c.cur().photo));
         }
         p.put("place", u.locLabel);
         if (u != viewer && u.lat != null && viewer.lat != null) {
@@ -1012,8 +1619,20 @@ public class Store {
         return it;
     }
 
-    /** For tests: names of all members. */
-    synchronized List<String> memberNames() {
-        return new ArrayList<>(Arrays.asList(d.users.keySet().toArray(new String[0])));
+    /** For tests: the stored data. */
+    Data data() {
+        return d;
+    }
+
+    /** For tests: a member's chain ids. */
+    synchronized List<String> chainIds(String name) {
+        List<String> out = new ArrayList<>();
+        for (Chain c : user(name).chains) out.add(c.id);
+        return out;
+    }
+
+    /** For tests and the summary: site-wide counters. */
+    synchronized Map<String, Long> meta() {
+        return new LinkedHashMap<>(d.meta);
     }
 }

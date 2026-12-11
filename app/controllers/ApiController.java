@@ -1,27 +1,45 @@
 package controllers;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.Optional;
 import java.util.function.Supplier;
 import javax.inject.Inject;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import play.libs.Json;
+import play.mvc.BodyParser;
 import play.mvc.Controller;
 import play.mvc.Http;
 import play.mvc.Result;
 import services.ApiException;
+import services.Didit;
 import services.DocStore;
+import services.GoogleAuth;
+import services.Mailer;
+import services.Paddle;
 import services.Store;
 
-/** The JSON API the ClipUp page talks to. */
+/** The JSON API the clipup page talks to, plus the webhooks Paddle and Didit call. */
 public class ApiController extends Controller {
+    private static final Logger log = LoggerFactory.getLogger(ApiController.class);
     private static final String USER = "user";
     private static final String VERSION = "sv";
     private final Store store;
+    private final GoogleAuth google;
+    private final Paddle paddle;
+    private final Didit didit;
+    private final Mailer mailer;
+    private final ObjectMapper om = new ObjectMapper();
 
     @Inject
-    public ApiController(Store store) {
+    public ApiController(Store store, GoogleAuth google, Paddle paddle, Didit didit, Mailer mailer) {
         this.store = store;
+        this.google = google;
+        this.paddle = paddle;
+        this.didit = didit;
+        this.mailer = mailer;
     }
 
     public Result state(Http.Request request) {
@@ -40,6 +58,16 @@ public class ApiController extends Controller {
     public Result login(Http.Request request) {
         return handle(() -> {
             Store.Login l = store.login(body(request));
+            return ok(store.state(l.name())).withSession(session(l));
+        });
+    }
+
+    /** "Continue with Google": the page sends the token from Google's button. */
+    public Result google(Http.Request request) {
+        return handle(() -> {
+            GoogleAuth.Person p = google.check(body(request).path("credential").asText(""));
+            if (p == null) throw new ApiException("Google sign-in didn't work. Please try again.");
+            Store.Login l = store.google(p);
             return ok(store.state(l.name())).withSession(session(l));
         });
     }
@@ -77,21 +105,93 @@ public class ApiController extends Controller {
         return handle(() -> respond(request, store.act(user(request), origin(request), body(request), store.offerAction(id, action))));
     }
 
-    public Result adminAction(String action, Http.Request request) {
-        return handle(() -> respond(request, store.act(user(request), origin(request), body(request), store.adminAction(action))));
-    }
-
     public Result photo(String id) {
         DocStore.Photo p = store.photo(id);
         if (p == null) return notFound();
         return ok(p.data()).as(p.mime()).withHeader("Cache-Control", "public, max-age=31536000, immutable");
     }
 
-    /** Signs the browser out if the account was deleted, and refreshes the session after a password change. */
-    private static Result respond(Http.Request request, ObjectNode state) {
-        if (!state.path("signedIn").asBoolean(false)) return ok(state).withNewSession();
-        JsonNode sv = state.path("extra").path("sessionVersion");
-        if (sv.isInt()) return ok(state).addingToSession(request, VERSION, String.valueOf(sv.asInt()));
+    // ---------- ID check ----------
+
+    /** Starts a paid ID check and returns Didit's page to send the member to. */
+    public Result idStart(Http.Request request) {
+        return handle(() -> {
+            if (!didit.live()) throw new ApiException("ID checks aren't available yet.");
+            String name = user(request);
+            String vendor = store.reserveIdCheck(name);
+            Didit.Session s = didit.create(vendor, mailer.baseUrl(origin(request)) + "/#idcheck");
+            if (s == null || s.url().isEmpty()) {
+                store.refundIdCheck(name);
+                throw new ApiException(502, "The ID check couldn't start. Your attempt wasn't used. Please try again.");
+            }
+            store.idSessionStarted(name, s.id());
+            ObjectNode o = Json.newObject();
+            o.put("url", s.url());
+            return ok(o);
+        });
+    }
+
+    /** After the member comes back from Didit: asks Didit for the result. */
+    public Result idRefresh(Http.Request request) {
+        return handle(() -> {
+            String name = user(request);
+            String session = store.idSession(name);
+            if (didit.live() && !session.isEmpty()) store.idResult(name, session, didit.status(session));
+            return ok(store.state(name));
+        });
+    }
+
+    @BodyParser.Of(BodyParser.Bytes.class)
+    public Result diditWebhook(Http.Request request) {
+        byte[] raw = request.body().asBytes().toArray();
+        if (!didit.verify(raw, request.header("X-Signature").orElse(null), request.header("X-Timestamp").orElse(null))) {
+            return unauthorized();
+        }
+        try {
+            JsonNode j = om.readTree(raw);
+            store.idResult(j.path("vendor_data").asText(""), j.path("session_id").asText(""), j.path("status").asText(null));
+        } catch (Exception e) {
+            log.warn("Didit webhook could not be read", e);
+        }
+        return ok();
+    }
+
+    // ---------- payments ----------
+
+    @BodyParser.Of(BodyParser.Bytes.class)
+    public Result paddleWebhook(Http.Request request) {
+        byte[] raw = request.body().asBytes().toArray();
+        if (!paddle.verify(raw, request.header("Paddle-Signature").orElse(null))) return unauthorized();
+        try {
+            store.paddleEvent(om.readTree(raw));
+        } catch (ApiException e) {
+            return status(500);
+        } catch (Exception e) {
+            log.warn("Paddle webhook could not be read", e);
+        }
+        return ok();
+    }
+
+    /** A link to Paddle's page where members change, cancel or update payment for their plan. */
+    public Result managePlan(Http.Request request) {
+        return handle(() -> {
+            String[] ids = store.paddleIds(user(request));
+            String url = paddle.portalUrl(ids[0], ids[1]);
+            if (url == null) throw new ApiException(502, "The plan page couldn't open. Please try again in a minute.");
+            ObjectNode o = Json.newObject();
+            o.put("url", url);
+            return ok(o);
+        });
+    }
+
+    // ---------- helpers ----------
+
+    /** Signs the browser out if the account was deleted, and refreshes the session after a password change or rename. */
+    private Result respond(Http.Request request, ObjectNode state) {
+        if (!state.path("signedIn").asBoolean(false)) return ok(signedOut()).withNewSession();
+        JsonNode x = state.path("extra");
+        if (x.path("renamed").isTextual()) return ok(state).addingToSession(request, USER, x.path("renamed").asText());
+        if (x.path("sessionVersion").isInt()) return ok(state).addingToSession(request, VERSION, String.valueOf(x.path("sessionVersion").asInt()));
         return ok(state);
     }
 
@@ -119,7 +219,9 @@ public class ApiController extends Controller {
     private static String origin(Http.Request request) {
         String proto = request.header("X-Forwarded-Proto").orElse(request.secure() ? "https" : "http");
         if (proto.contains(",")) proto = proto.substring(0, proto.indexOf(','));
-        return proto.trim() + "://" + request.host();
+        String host = request.header("X-Forwarded-Host").orElse(request.host());
+        if (host.contains(",")) host = host.substring(0, host.indexOf(','));
+        return proto.trim() + "://" + host.trim();
     }
 
     private static JsonNode body(Http.Request request) {
@@ -127,9 +229,11 @@ public class ApiController extends Controller {
         return b != null ? b : Json.newObject();
     }
 
-    private static ObjectNode signedOut() {
+    /** What a signed-out visitor's page needs: whether "Continue with Google" is available. */
+    private ObjectNode signedOut() {
         ObjectNode o = Json.newObject();
         o.put("signedIn", false);
+        o.put("google", google.live() ? google.clientId() : "");
         return o;
     }
 
