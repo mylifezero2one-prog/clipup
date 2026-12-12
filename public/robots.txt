@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /webhooks/
+Disallow: /photos/
+
+Sitemap: https://clipup.org/sitemap.xml

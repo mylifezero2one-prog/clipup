@@ -25,6 +25,10 @@ POST    /webhooks/paddle           controllers.ApiController.paddleWebhook(reque
 + nocsrf
 POST    /webhooks/didit            controllers.ApiController.diditWebhook(request: Request)
 
+# Search engines
+GET     /robots.txt                controllers.Assets.at(path="/public", file="robots.txt")
+GET     /sitemap.xml               controllers.Assets.at(path="/public", file="sitemap.xml")
+
 # Public pages (no sign-in needed)
 GET     /pricing                   controllers.Pages.show(name = "pricing")
 GET     /terms                     controllers.Pages.show(name = "terms")
