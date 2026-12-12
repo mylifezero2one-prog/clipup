@@ -181,3 +181,17 @@ body.busy{cursor:progress}
 .doc .plans{margin:14px 0}
 .doc a.pill{color:#fff;text-decoration:none;display:inline-block}
 main#m{padding-bottom:24px}
+
+/* ---------- public homepage ---------- */
+.lp{max-width:640px;margin:0 auto;padding:0 14px}
+.lp[hidden]{display:none}
+.lp-hero{padding:28px 0 6px;text-align:center}
+.lp-hero h1{font-size:clamp(1.7rem,6vw,2.4rem);line-height:1.15;margin:0 0 10px;font-weight:800}
+.lp-sub{color:var(--soft);font-size:1.02rem;line-height:1.55;margin:0 auto 16px;max-width:520px}
+.lp-cta{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.lp-cta a{text-decoration:none}
+#lpMore{padding-bottom:24px}
+#lpMore h2{font-size:1.25rem;margin:26px 0 10px}
+.lp-steps{padding-left:20px;line-height:1.55}.lp-steps li{margin:8px 0}
+.lp-list{padding-left:20px;line-height:1.55}.lp-list li{margin:5px 0}
+.lp a{color:var(--red)}.lp a.pill{color:#fff}.lp a.pill.g{color:var(--ink)}

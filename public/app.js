@@ -622,6 +622,7 @@ function render(){
   const m=$("m");m.textContent="";
   const inApp=S.signedIn&&S.me&&S.me.onboarded;
   $("nav").hidden=!inApp;$("meBtn").hidden=!S.signedIn;
+  const showLp=!S.signedIn;$("lpTop").hidden=!showLp;$("lpMore").hidden=!showLp;
   if(S.loading){m.appendChild(el("p","mut","Loading…"));return}
   if(!S.signedIn){if(!$("sh").querySelector("[aria-label='New password']"))closeM();closeMenu();auth(m);return}
   $("meBtn").textContent="";$("meBtn").appendChild(av(S.me.name,S.me.photo));
@@ -629,6 +630,8 @@ function render(){
   ["discover","chain","offers"].forEach((p,i)=>$("n"+i).classList.toggle("on",page===p));
   updateBadge();
   (PAGES[page]||discover)(m)}
+const toAuth=(mode)=>e=>{e.preventDefault();authMode=mode;render();$("m").scrollIntoView({behavior:"smooth",block:"start"})};
+$("lpJoin").onclick=toAuth("signup");$("lpSignin").onclick=toAuth("signin");
 ["discover","chain","offers"].forEach((p,i)=>$("n"+i).onclick=()=>{goPage(p);api("/api/state").then(j=>{if(page===p)setState(j)}).catch(()=>{})});
 $("meBtn").onclick=e=>{e.stopPropagation();if(!S.me||!S.me.onboarded){if(S.me)logout();return}if($("menu").hidden)openMenu();else closeMenu()};
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
