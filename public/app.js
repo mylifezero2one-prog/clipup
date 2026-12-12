@@ -6,7 +6,7 @@ const CATS=["All","Tech","Home","Fun","Outdoors","Fashion","Books","Music","Spor
 const MIN_PW=8;
 const PRICES={pro_month:"$1.99",pro_year:"$19.99",max_month:"$4.99",max_year:"$49.99",idcheck:"$1.99"};
 
-let S={signedIn:false,loading:true},lastJson="",page="discover",cat="All",q="",curRoom=null,authMode="signin",onbStep=0,planYearly=true;
+let S={signedIn:false,loading:true},lastJson="",page="discover",cat="All",q="",curRoom=null,authMode="landing",onbStep=0,planYearly=true;
 const ME=()=>S.me;
 const P=u=>{const n=(u==="you"?S.me.name:u);return (S.profiles&&S.profiles[n])||{n:n,m:0,days:0,t:0,c:0,r:0,rc:0,v:false,rv:[],items:[],place:"",me:false}};
 const findOffer=id=>(S.offers||[]).find(o=>o.id===id);
@@ -144,6 +144,7 @@ function googleButton(box){
     google.accounts.id.initialize({client_id:id,callback:r=>api("/api/google",{credential:r.credential}).then(j=>{onbStep=0;page="discover";setState(j);toast("Welcome, "+j.me.name+"!")}).catch(e=>toast(e.message))});
     google.accounts.id.renderButton(wrap,{theme:"outline",size:"large",text:"continue_with",shape:"pill",width:300})}).catch(()=>{wrap.remove()})}
 function auth(m){
+  if(authMode==="landing")return; // the public homepage shows; the form opens from "Join free" / "Sign in"
   const c=el("div","card auth");c.appendChild(el("div","big","📎"));
   const title={signin:"Welcome back",signup:"Join clipup",forgot:"Forgot your password?"}[authMode];
   c.appendChild(el("h2","",title));
