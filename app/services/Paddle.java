@@ -32,6 +32,7 @@ public class Paddle {
     private final String clientToken;
     private final String apiKey;
     private final String webhookSecret;
+    private final boolean testCheckout;
     /** pro_month, pro_year, max_month, max_year, idcheck -> Paddle price id */
     private final Map<String, String> prices = new LinkedHashMap<>();
     private final ObjectMapper om = new ObjectMapper();
@@ -42,6 +43,7 @@ public class Paddle {
         clientToken = get(config, "clipup.paddle.clientToken");
         apiKey = get(config, "clipup.paddle.apiKey");
         webhookSecret = get(config, "clipup.paddle.webhookSecret");
+        testCheckout = config.hasPath("clipup.paddle.testCheckout") && config.getBoolean("clipup.paddle.testCheckout");
         for (String k : new String[] {"pro_month", "pro_year", "max_month", "max_year", "idcheck"}) {
             String v = get(config, "clipup.paddle.price." + k);
             if (!v.isEmpty()) prices.put(k, v);
@@ -55,6 +57,11 @@ public class Paddle {
 
     public boolean live() {
         return !clientToken.isEmpty() && !webhookSecret.isEmpty() && prices.size() == 5;
+    }
+
+    /** Whether visitors can open checkout: live keys, or sandbox keys only when PADDLE_TEST_CHECKOUT=true. */
+    public boolean checkoutOpen() {
+        return live() && (!sandbox() || testCheckout);
     }
 
     /** Sandbox tokens start with "test_". */

@@ -597,6 +597,7 @@ function plans(m){const me=ME(),cur=me.plan.name;
     if(key!=="free"&&planYearly)c.appendChild(el("div","mut",key==="pro"?"$1.67 a month, billed yearly":"$4.17 a month, billed yearly"));
     const ul=el("ul");perks.forEach(p=>ul.appendChild(el("li","",p)));c.appendChild(ul);
     if(cur===key)c.appendChild(el("div","tag accepted","Your plan"));
+    else if(key!=="free"&&!(S.services&&S.services.paddle)){const b=btn("pill","Coming soon",()=>{});b.disabled=true;c.appendChild(b)}
     else if(key!=="free"){const b=btn("pill",cur==="free"?"Get "+title:"Switch to "+title,()=>{if(cur!=="free"&&me.plan.manage){api("/api/plan/manage",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message));return}checkout(key+(planYearly?"_year":"_month"))});c.appendChild(b)}
     grid.appendChild(c)};
   card("free","Free","$0",["1 item at a time","Ads shown"]);

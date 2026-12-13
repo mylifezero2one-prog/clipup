@@ -98,8 +98,8 @@ public class Store {
     @Inject
     public Store(Config config, JdbcDocStore db, Mailer mailer, AiJudge judge, Paddle paddle, GoogleAuth google, Didit didit) {
         this(config, (DocStore) db, mailer, judge, paddle,
-            new Services(google.live() ? google.clientId() : "", didit.live() && paddle.live(),
-                paddle.live() ? paddle.pageConfig() : null, get(config, "clipup.ads.client"), get(config, "clipup.ads.slot")));
+            new Services(google.live() ? google.clientId() : "", didit.live() && paddle.checkoutOpen(),
+                paddle.checkoutOpen() ? paddle.pageConfig() : null, get(config, "clipup.ads.client"), get(config, "clipup.ads.slot")));
         timer.scheduleAtFixedRate(this::weeklySummary, 1, 60, TimeUnit.MINUTES);
         timer.scheduleAtFixedRate(this::sweep, 5, 60, TimeUnit.MINUTES);
     }
