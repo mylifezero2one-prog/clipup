@@ -266,3 +266,12 @@ nav button.on{background:var(--well);color:var(--redtext);font-weight:700}
 .padd span{font-size:1.6rem;line-height:1}
 .padd small{font-size:.72rem;font-weight:600}
 .padd:hover,.padd:focus-within{border-color:var(--ink);color:var(--ink)}
+/* ---------- polish: readable small text, quiet disabled buttons, sheets that fit phones ---------- */
+.tag,.small,.mini-item,.pmain,.padd small,.galn,.info,.hd small,.mut{font-size:max(.8rem,13px)}
+.tag{font-size:13px}
+nav .bd{font-size:12px}
+.pill[disabled],.pill.disabled{opacity:1;background:var(--well);color:var(--soft);border:1px solid var(--line);cursor:not-allowed}
+.pill{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.sheet{max-height:90vh;max-height:90dvh}
+
+img{max-width:100%}
