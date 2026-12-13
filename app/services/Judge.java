@@ -14,7 +14,7 @@ public interface Judge {
     /** True when an AI service is connected. Without it, only the fixed rules apply. */
     boolean live();
 
-    Verdict listing(String text, Photo photo);
+    Verdict listing(String text, java.util.List<Photo> photos);
 
     Verdict profilePhoto(Photo photo);
 

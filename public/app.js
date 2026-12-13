@@ -82,6 +82,13 @@ function av(name,photo,big){const a=el("div","av"+(big?" big":""));
   a.textContent=(name||"?").replace(/[^a-z0-9]/gi,"").charAt(0).toUpperCase()||"?";
   let h=0;for(const ch of name||"")h=(h*31+ch.charCodeAt(0))%360;a.style.background="hsl("+h+" 35% 42%)";a.style.color="#fff";return a}
 function img(src,alt,cls){const i=el("img",cls);i.src=src;i.alt=alt||"";i.loading="lazy";return i}
+const MAXPH=5;
+function photosOf(x){return x&&x.photos&&x.photos.length?x.photos:(x&&x.photo?[x.photo]:[])}
+/** An item's photos: one picture, or a row you swipe through with a 1 / 3 counter. */
+function gallery(list,alt){if(!list.length)return null;if(list.length===1)return img(list[0],alt,"ph");
+  const w=el("div","gal");const sc=el("div","galrow");list.forEach((u,k)=>sc.appendChild(img(u,alt+" photo "+(k+1),"ph")));
+  const n=el("span","galn","1 / "+list.length);sc.onscroll=()=>{const k=Math.round(sc.scrollLeft/Math.max(1,sc.clientWidth));n.textContent=(k+1)+" / "+list.length};
+  w.append(sc,n);return w}
 function thumbRow(urls){const p=el("div","path");urls.forEach(u=>{const s=el("span");if(u)s.appendChild(img(u,"","mini"));else s.textContent="•";p.appendChild(s)});return p}
 function timeOn(p){const d=p.days||0;if(d<1)return "new on clipup";if(d<30)return d+(d===1?" day":" days")+" on clipup";const m=Math.floor(d/30);if(m<12)return m+(m===1?" month":" months")+" on clipup";const y=Math.floor(m/12);return y+(y===1?" year":" years")+" on clipup"}
 function logoIcon(){const i=document.createElement("img");i.src="/icon-192.png";i.alt="";i.className="bigicon";return i}
@@ -106,12 +113,19 @@ async function photoCheck(canvas){
     if((p.Porn||0)>0.6||(p.Hentai||0)>0.6||(p.Sexy||0)>0.9){toast("This photo can't be used on clipup. Please pick another one.");return false}
   }catch(e){/* the check couldn't load; the server-side check still runs */}
   $("toast").classList.remove("on");return true}
-/** Photo picker. o.photo holds the chosen photo (a data URL, or the current /photos/ address). */
-function pf(o,required){const w=el("label","pick");const pv=el("img");pv.alt="Item photo";pv.hidden=!o.photo;if(o.photo)pv.src=o.photo;
-  const t=el("span","",o.photo?"Change photo":(required?"Add a photo (required)":"Add a photo"));
-  const i=el("input");i.type="file";i.accept="image/*";i.hidden=true;
-  i.onchange=()=>{if(i.files[0])readPhoto(i.files[0],d=>{o.photo=d;pv.src=d;pv.hidden=false;t.textContent="Change photo"})};
-  w.append(pv,t,i);return w}
+/** Photo picker for up to 5 photos. o.photos holds data URLs (new) or /photos/ addresses (kept). The first is the main photo. */
+function pfm(o){const w=el("div","pgrid");
+  const draw=()=>{w.textContent="";
+    o.photos.forEach((u,k)=>{const t=el("div","pthumb");const im=img(u,"Photo "+(k+1));t.appendChild(im);
+      if(k===0)t.appendChild(el("span","pmain","Main"));
+      else{t.title="Make this the main photo";im.onclick=()=>{o.photos.unshift(o.photos.splice(k,1)[0]);draw()}}
+      const x=btn("pdel","✕",()=>{o.photos.splice(k,1);draw()});x.setAttribute("aria-label","Remove photo "+(k+1));t.appendChild(x);w.appendChild(t)});
+    if(o.photos.length<MAXPH){const a=el("label","padd");a.appendChild(el("span","","+"));a.appendChild(el("small","",o.photos.length?"Add photo "+(o.photos.length+1)+"/"+MAXPH:"Add photos"));
+      const i=el("input");i.type="file";i.accept="image/*";i.multiple=true;i.hidden=true;
+      i.onchange=()=>{const fs=[...i.files].slice(0,MAXPH-o.photos.length);if(i.files.length>fs.length)toast("Up to "+MAXPH+" photos per item.");
+        const next=()=>{const f=fs.shift();if(!f){draw();return}readPhoto(f,d=>{if(o.photos.length<MAXPH)o.photos.push(d);draw();next()})};next()};
+      a.appendChild(i);w.appendChild(a)}};
+  draw();const box=el("div");box.appendChild(w);box.appendChild(el("p","mut small","Up to "+MAXPH+" photos. The first one is the main photo; tap another to make it the main one."));return box}
 function catSel(v){const s=el("select");CATS.slice(1).forEach(x=>s.appendChild(new Option(x,x)));s.value=v||"Other";s.setAttribute("aria-label","Category");s.style.cssText="width:100%;margin-top:8px";return s}
 function descBox(){const t=el("textarea");t.placeholder="Describe it: condition, size, anything a trader should know";t.maxLength=300;t.setAttribute("aria-label","Description");return t}
 function locLine(p){const near=p.km!=null&&p.km<=5;return el("div","mut loc"+(near?" near":""),(p.place||"Location not shared")+(p.km!=null?" · "+(p.km<1?"under 1 km":p.km.toFixed(1)+" km")+" away · "+p.dir:""))}
@@ -268,7 +282,7 @@ function discover(m){
   function card(t,mine){
     const c=el("div","card");c.appendChild(who(mine?ME().name:t.u,mine?"Yours":null));
     if(t.boosted)c.appendChild(el("span","tag boost","Boosted"));
-    if(t.photo)c.appendChild(img(t.photo,t.item,"ph"));
+    {const g=gallery(photosOf(t),t.item);if(g)c.appendChild(g)}
     const hv=el("div","have");const d=el("div");d.appendChild(el("span","mut","Has · "+t.cat));d.appendChild(el("b","",t.item));d.appendChild(el("span","mut","Looking for: "+t.want));hv.appendChild(d);c.appendChild(hv);
     if(t.desc)c.appendChild(el("p","dsc",t.desc));
     if(t.restricted)c.appendChild(el("span","tag warn","Restricted: collectible, in person only"));
@@ -429,16 +443,15 @@ function room(id,bot,keep){
 function delListing(c){const cu=curItem(c);const k=c.curIdx;modal(s=>{s.appendChild(el("h2","","Delete "+cu.item+"?"));s.appendChild(el("p","dsc","Use this only for a listing you made by mistake. If you like this item and want to keep it, use Keep this item in the chain below."));
   s.appendChild(el("p","mut",k>0?"This removes the last item and takes this chain back one step. Open offers for it are closed.":"This removes the item and its whole chain. Open offers for it are closed."));
   s.appendChild(row(btn("pill","Delete listing",()=>doA("delete",{chain:c.id},"Listing deleted",closeM)),btn("pill g","Keep it",closeM)))})}
-function newItemModal(chainId){const c=chainById(chainId);if(!c||!c.active)return;const cu=curItem(c);const st={photo:""};
+function newItemModal(chainId){const c=chainById(chainId);if(!c||!c.active)return;const cu=curItem(c);const st={photos:photosOf(cu).slice()};
   modal(s=>{s.appendChild(el("h2","","Update your listing"));
     s.appendChild(el("p","mut","You now have "+cu.item+". Add your own photo and description so traders see the item exactly as you hold it."));
-    if(cu.photo)s.appendChild(img(cu.photo,cu.item,"ph"));
-    s.appendChild(pf(st,false));const cs=catSel(cu.cat);s.appendChild(cs);const ds=descBox();ds.value=cu.desc||"";s.appendChild(ds);
+    s.appendChild(pfm(st));const cs=catSel(cu.cat);s.appendChild(cs);const ds=descBox();ds.value=cu.desc||"";s.appendChild(ds);
     const wi=field("text","What are you looking for next?","Looking for next",60);s.appendChild(wi);
-    s.appendChild(row(btn("pill","Save listing",()=>gate(cu.item,ds.value.trim()+" "+wi.value.trim(),ok=>doA("edit",{chain:c.id,cat:cs.value,desc:ds.value.trim(),photo:st.photo,want:wi.value.trim(),restrictedOk:ok},"Listing updated",closeM))),btn("pill g","Later",closeM)))})}
-function editModal(c){const cu=curItem(c);const o={photo:cu.photo||""};
-  modal(s=>{s.appendChild(el("h2","","Details for "+cu.item));s.appendChild(pf(o,true));const cs=catSel(cu.cat);s.appendChild(cs);const ds=descBox();ds.value=cu.desc||"";s.appendChild(ds);
-    s.appendChild(row(btn("pill","Save",()=>gate(cu.item,ds.value.trim(),ok=>doA("edit",{chain:c.id,cat:cs.value,desc:ds.value.trim(),photo:o.photo===cu.photo?"":o.photo,restrictedOk:ok},"Saved",closeM))),btn("pill g","Cancel",closeM)))})}
+    s.appendChild(row(btn("pill","Save listing",()=>gate(cu.item,ds.value.trim()+" "+wi.value.trim(),ok=>{if(!st.photos.length){toast("Add at least one photo");return}doA("edit",{chain:c.id,cat:cs.value,desc:ds.value.trim(),photos:st.photos,want:wi.value.trim(),restrictedOk:ok},"Listing updated",closeM)})),btn("pill g","Later",closeM)))})}
+function editModal(c){const cu=curItem(c);const o={photos:photosOf(cu).slice()};
+  modal(s=>{s.appendChild(el("h2","","Details for "+cu.item));s.appendChild(pfm(o));const cs=catSel(cu.cat);s.appendChild(cs);const ds=descBox();ds.value=cu.desc||"";s.appendChild(ds);
+    s.appendChild(row(btn("pill","Save",()=>gate(cu.item,ds.value.trim(),ok=>{if(!o.photos.length){toast("Keep at least one photo");return}doA("edit",{chain:c.id,cat:cs.value,desc:ds.value.trim(),photos:o.photos,restrictedOk:ok},"Saved",closeM)})),btn("pill g","Cancel",closeM)))})}
 function outsideModal(c){modal(s=>{s.appendChild(el("h2","","Swapped outside clipup?"));
   s.appendChild(el("p","mut","Add the item you got for your "+curItem(c).item+". Your chain moves up one step, just like a trade on clipup."));
   s.appendChild(itemForm("outside",closeM,c.id))})}
@@ -452,8 +465,8 @@ function keepModal(c){const x=curItem(c);
     s.appendChild(row(btn("pill ok","Keep it",()=>doA("keep",{chain:c.id,index:c.curIdx},"Deal done. You kept "+x.item,closeM)),btn("pill g","Cancel",closeM)))})}
 /** The form for a new item: "start" (new chain) or "outside" (a swap done elsewhere). */
 function itemForm(kind,done,chainId){
-  const box=el("div");const ph={photo:""};
-  box.appendChild(pf(ph,true));
+  const box=el("div");const ph={photos:[]};
+  box.appendChild(pfm(ph));
   const it=field("text",kind==="start"?"What is it? e.g. a red paper clip":"What did you get? e.g. camp stove","Item name",60);box.appendChild(it);
   let g=null;
   if(kind==="start"){g=field("text","Your goal, e.g. a bike (optional)","Goal",60);box.appendChild(g)}
@@ -463,10 +476,10 @@ function itemForm(kind,done,chainId){
     whoF=field("text","From whom?","From whom",40);lk=field("url","Link to your TikTok, Instagram or YouTube","Video link",300);dt.append(whoF,lk);box.appendChild(dt)}
   box.appendChild(el("p","mut","Every item needs a real photo. No adult items, firearms, drugs or illegal goods."));
   const submit=btn("pill",kind==="start"?"Start trading":"Add item",()=>{
-    if(!ph.photo){toast("Add a photo of your item first");return}
+    if(!ph.photos.length){toast("Add a photo of your item first");return}
     if(!it.value.trim()){toast("Give your item a name");return}
     gate(it.value.trim()+(g?" "+g.value.trim():""),ds.value.trim(),ok=>{
-      const body={item:it.value.trim(),cat:cs.value,desc:ds.value.trim(),photo:ph.photo,restrictedOk:ok};
+      const body={item:it.value.trim(),cat:cs.value,desc:ds.value.trim(),photos:ph.photos,restrictedOk:ok};
       if(kind==="start"){body.goal=g.value.trim();doA("start",body,"Your item is listed!",done)}
       else{body.chain=chainId;body.who=whoF.value.trim();body.link=lk.value.trim();doA("outside",body,"Chain moved up!",done)}})});
   submit.style.marginTop="12px";box.appendChild(submit);return box}
@@ -486,14 +499,14 @@ function chainCard(c,me){
     if(!c.appealed)hb.appendChild(btn("pill g","Appeal",()=>confirmModal("Appeal this decision?","An automatic reviewer looks at it again, more carefully. You can appeal once, and the result is final.","Appeal",()=>doA("appeal",{chain:c.id},"Appeal sent. You'll get an email with the result.",closeM))));
     else if(!c.appealDecided)hb.appendChild(el("div","mut","Your appeal is being reviewed."));
     card.appendChild(hb)}
-  if(cu.photo)card.appendChild(img(cu.photo,cu.item,"ph"));
+  {const g=gallery(photosOf(cu),cu.item);if(g)card.appendChild(g)}
   const hv=el("div","have");const d=el("div");d.appendChild(el("span","mut",c.active?"You have now":"You kept"));d.appendChild(el("b","",cu.item));hv.appendChild(d);card.appendChild(hv);
   if(cu.desc)card.appendChild(el("p","dsc",cu.desc));
   const tg2=el("div");tg2.appendChild(el("span","tag",cu.cat));if(cu.restricted)tg2.appendChild(el("span","tag warn","Restricted: collectible, in person only"));card.appendChild(tg2);
   card.appendChild(el("div","mut loc",me.loc.label?"Shared from "+me.loc.label:"No location set"));
   if(c.active){
     const r=el("div","row");r.style.marginTop="10px";
-    r.append(btn("pill g","Edit photo & details",()=>editModal(c)),btn("pill g","I swapped this outside clipup",()=>outsideModal(c)));
+    r.append(btn("pill g","Edit photos & details",()=>editModal(c)),btn("pill g","I swapped this outside clipup",()=>outsideModal(c)));
     if(me.plan.name==="max"&&c.listed&&!c.hidden&&!c.boosted)r.appendChild(btn("pill boostbtn",me.plan.boosts?"Boost (1 left this month)":"Boost used this month",()=>{if(!me.plan.boosts){toast("Your next free boost arrives next month.");return}confirmModal("Boost "+cu.item+"?","It shows first on Discover for 24 hours. You get one free boost each month on Max.","Boost",()=>doA("boost",{chain:c.id},"Boosted for 24 hours!",closeM))}));
     card.appendChild(r);
     const wr=el("div","row");wr.style.marginTop="10px";const wi=el("input","f");wi.placeholder="What are you looking for?";wi.value=c.want;wi.maxLength=60;wi.setAttribute("aria-label","Looking for");

@@ -52,10 +52,10 @@ public class AiJudge implements Judge {
     }
 
     @Override
-    public Verdict listing(String text, Photo photo) {
+    public Verdict listing(String text, java.util.List<Photo> photos) {
         return ask("A member just posted or edited this listing. Decide if it can stay on clipup.\n"
             + "Use \"hide\" if it breaks a rule, \"suspend\" only for something seriously harmful or clearly a scam, "
-            + "otherwise \"allow\". When unsure, allow.\n\nLISTING:\n" + text, photo);
+            + "otherwise \"allow\". When unsure, allow. The listing may have several photos; judge all of them.\n\nLISTING:\n" + text, photos);
     }
 
     @Override
@@ -81,6 +81,10 @@ public class AiJudge implements Judge {
     }
 
     private Verdict ask(String task, Photo photo) {
+        return ask(task, photo == null ? java.util.List.of() : java.util.List.of(photo));
+    }
+
+    private Verdict ask(String task, java.util.List<Photo> photos) {
         if (!live()) return Verdict.ALLOW;
         try {
             ObjectNode body = om.createObjectNode();
@@ -90,7 +94,8 @@ public class AiJudge implements Judge {
                 + "\n\nReply with only a JSON object: {\"action\": \"allow\" | \"hide\" | \"suspend\", "
                 + "\"reason\": \"one short sentence the member will read\"}");
             ArrayNode content = body.putArray("messages").addObject().put("role", "user").putArray("content");
-            if (photo != null && photo.data() != null && photo.data().length > 0) {
+            for (Photo photo : photos) {
+                if (photo == null || photo.data() == null || photo.data().length == 0) continue;
                 ObjectNode img = content.addObject().put("type", "image");
                 img.putObject("source").put("type", "base64").put("media_type", photo.mime())
                     .put("data", Base64.getEncoder().encodeToString(photo.data()));

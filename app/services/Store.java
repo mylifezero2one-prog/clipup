@@ -666,9 +666,33 @@ public class Store {
         String desc = str(b, "desc", 300);
         String want = b.has("want") ? str(b, "want", 60) : c.want;
         boolean restricted = ContentRules.check(cu.item + " " + desc + " " + want, b.path("restrictedOk").asBoolean(false));
-        String newPhoto = b.path("photo").asText("");
-        if (!newPhoto.isEmpty() && !newPhoto.startsWith("/photos/")) cu.photo = storePhoto(newPhoto);
-        boolean changed = (!newPhoto.isEmpty() && !newPhoto.startsWith("/photos/")) || !desc.equals(cu.desc);
+        boolean fresh = false;
+        if (b.has("photos")) {
+            List<String> sent = photoList(b);
+            if (sent.isEmpty()) throw new ApiException("Keep at least one photo of your item.");
+            if (sent.size() > MAX_PHOTOS) throw new ApiException("You can add up to " + MAX_PHOTOS + " photos.");
+            List<String> had = cu.photos();
+            List<String> ids = new ArrayList<>();
+            for (String s : sent) {
+                if (s.startsWith("/photos/")) {
+                    String id = s.substring("/photos/".length());
+                    if (had.contains(id) && !ids.contains(id)) ids.add(id);
+                } else {
+                    ids.add(storePhoto(s));
+                    fresh = true;
+                }
+            }
+            if (ids.isEmpty()) throw new ApiException("Keep at least one photo of your item.");
+            cu.photo = ids.get(0);
+            cu.more = new ArrayList<>(ids.subList(1, ids.size()));
+        } else {
+            String newPhoto = b.path("photo").asText("");
+            if (!newPhoto.isEmpty() && !newPhoto.startsWith("/photos/")) {
+                cu.photo = storePhoto(newPhoto);
+                fresh = true;
+            }
+        }
+        boolean changed = fresh || !desc.equals(cu.desc);
         cu.cat = cat(str(b, "cat", 40));
         cu.desc = desc;
         cu.restricted = restricted;
@@ -1039,23 +1063,30 @@ public class Store {
 
     private void checkListing(String name, String chainId) {
         String text, photo;
+        List<String> ids;
         synchronized (this) {
             User u = d.users.get(name);
             Chain c = u == null ? null : u.chain(chainId);
             if (c == null || c.checked || c.cur() == null) return;
             text = listingText(c);
-            photo = c.cur().photo;
+            ids = c.cur().photos();
+            photo = String.join(",", ids);
         }
         if (!judge.live()) {
             markChecked(name, chainId, photo);
             return;
         }
-        Judge.Verdict v = judge.listing(text, photoFor(photo));
+        List<Judge.Photo> pics = new ArrayList<>();
+        for (String id : ids) {
+            Judge.Photo p = photoFor(id);
+            if (p != null) pics.add(p);
+        }
+        Judge.Verdict v = judge.listing(text, pics);
         if (v == null) return; // the AI service didn't answer; checked again on the next change
         synchronized (this) {
             User u = d.users.get(name);
             Chain c = u == null ? null : u.chain(chainId);
-            if (c == null || c.cur() == null || !photo.equals(c.cur().photo)) return;
+            if (c == null || c.cur() == null || !photo.equals(String.join(",", c.cur().photos()))) return;
             c.checked = true;
             count("checked");
             apply(u, c, v);
@@ -1066,7 +1097,7 @@ public class Store {
     private synchronized void markChecked(String name, String chainId, String photo) {
         User u = d.users.get(name);
         Chain c = u == null ? null : u.chain(chainId);
-        if (c != null && c.cur() != null && photo.equals(c.cur().photo)) {
+        if (c != null && c.cur() != null && photo.equals(String.join(",", c.cur().photos()))) {
             c.checked = true;
             persistQuietly();
         }
@@ -1513,6 +1544,8 @@ public class Store {
         j.put("cat", it.cat);
         j.put("desc", it.desc);
         j.put("photo", photoUrl(it.photo));
+        ArrayNode ps = j.putArray("photos");
+        for (String id : it.photos()) ps.add(photoUrl(id));
         j.put("restricted", it.restricted);
         return j;
     }
@@ -1613,10 +1646,32 @@ public class Store {
         String link = str(b, "link", 300);
         it.link = link.matches("(?i)^https?://\\S+$") ? link : "";
         it.restricted = ContentRules.check(it.item + " " + extraText + " " + it.desc, b.path("restrictedOk").asBoolean(false));
-        String photo = b.path("photo").asText("");
-        if (photo.isEmpty() && needPhoto) throw new ApiException("Add a photo of your item. Traders want to see what they'd get.");
-        if (!photo.isEmpty()) it.photo = storePhoto(photo);
+        List<String> sent = photoList(b);
+        if (sent.isEmpty() && needPhoto) throw new ApiException("Add a photo of your item. Traders want to see what they'd get.");
+        if (sent.size() > MAX_PHOTOS) throw new ApiException("You can add up to " + MAX_PHOTOS + " photos.");
+        for (int i = 0; i < sent.size(); i++) {
+            String id = storePhoto(sent.get(i));
+            if (i == 0) it.photo = id; else it.more.add(id);
+        }
         return it;
+    }
+
+    /** Most photos one item can have. */
+    static final int MAX_PHOTOS = 5;
+
+    /** The photos the page sent: a "photos" list, or the older single "photo". Empty entries are skipped. */
+    private static List<String> photoList(JsonNode b) {
+        List<String> out = new ArrayList<>();
+        if (b.has("photos") && b.get("photos").isArray()) {
+            for (JsonNode n : b.get("photos")) {
+                String s = n.asText("");
+                if (!s.isEmpty()) out.add(s);
+            }
+        } else {
+            String s = b.path("photo").asText("");
+            if (!s.isEmpty()) out.add(s);
+        }
+        return out;
     }
 
     /** For tests: the stored data. */
