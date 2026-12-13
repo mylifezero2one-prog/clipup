@@ -4,4 +4,14 @@ Disallow: /api/
 Disallow: /webhooks/
 Disallow: /photos/
 
+# Link previews (WhatsApp, Facebook, X, LinkedIn) may load item photos
+User-agent: facebookexternalhit
+User-agent: Facebot
+User-agent: WhatsApp
+User-agent: Twitterbot
+User-agent: LinkedInBot
+Allow: /photos/
+Disallow: /api/
+Disallow: /webhooks/
+
 Sitemap: https://clipup.org/sitemap.xml

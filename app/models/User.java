@@ -48,6 +48,25 @@ public class User {
     public String paddleSubscription = "";
     public int boostCredits;
     public String boostMonth = "";
+    /** Boosts earned by inviting friends; usable on any plan, never expire. */
+    public int bonusBoosts;
+
+    // Invites
+    /** Who invited this member (their username), or empty. */
+    public String invitedBy = "";
+    /** True once this member counted toward their inviter's reward. */
+    public boolean inviteCounted;
+    /** How many invited friends have joined, confirmed their email and listed an item. */
+    public int invites;
+
+    // Profile extras
+    /** Social accounts shown on the profile: instagram, tiktok, facebook, youtube, x -> handle. */
+    public java.util.Map<String, String> socials = new java.util.LinkedHashMap<>();
+    /** When the username was last changed (ms), 0 if never. */
+    public long renamedAt;
+    /** The previous username, kept reserved for 30 days after a change. */
+    public String prevName = "";
+    public long prevNameUntil;
 
     // Trust and moderation
     public List<Review> reviews = new ArrayList<>();

@@ -277,3 +277,19 @@ nav .bd{font-size:12px}
 img{max-width:100%}
 .lp-app{text-align:center;margin:14px 0 0}
 .lp-app .lnk{font-size:.95rem}
+/* ---------- invites, sharing, social links ---------- */
+.invitecard{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.invitecard .mut{margin-top:2px}
+.bar{height:8px;border-radius:999px;background:var(--well);overflow:hidden;margin:12px 0 4px}
+.bar span{display:block;height:100%;background:var(--red);border-radius:999px}
+.socials{display:flex;gap:8px;margin:12px 0 4px;flex-wrap:wrap}
+.soc{width:38px;height:38px;border-radius:10px;border:1px solid var(--line);display:grid;place-items:center;color:var(--ink);background:var(--card)}
+.soc:hover{border-color:var(--ink)}
+.itempage .row{gap:8px}
+.itempage .av{object-fit:cover}
+.legal .pill{text-decoration:none;display:inline-block}
+.legal a.pill{color:#fff}.legal a.pill.g{color:var(--ink)}
+.socfield{display:grid;grid-template-columns:96px 1fr;align-items:center;gap:10px;margin-top:6px}
+.socfield span{font-weight:600;font-size:.9rem}
+.socfield input{width:100%;min-width:0}
+.socfield span{align-self:center;padding:0}

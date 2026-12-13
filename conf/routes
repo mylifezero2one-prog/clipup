@@ -46,6 +46,9 @@ GET     /privacy                   controllers.Pages.show(name = "privacy")
 GET     /refunds                   controllers.Pages.show(name = "refunds")
 GET     /contact                   controllers.Pages.show(name = "contact")
 
+# A shareable page for one listed item
+GET     /item/:user/:chain         controllers.Pages.item(request: Request, user: String, chain: String)
+
 # Item and profile photos
 GET     /photos/:id                controllers.ApiController.photo(id: String)
 

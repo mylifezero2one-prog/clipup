@@ -262,9 +262,16 @@ public class Store {
         if (!NAME.matcher(name).matches()) {
             throw new ApiException("Pick a username of 3 to 20 letters, numbers, dots or underscores.");
         }
-        if (d.users.containsKey(name) || name.equals("you") || name.equals("clipup")) {
+        if (d.users.containsKey(name) || name.equals("you") || name.equals("clipup") || reserved(name, null)) {
             throw new ApiException("That username is taken. Try another.");
         }
+    }
+
+    /** True when someone other than {@code me} gave up this name less than 30 days ago. */
+    private boolean reserved(String name, User me) {
+        long now = System.currentTimeMillis();
+        for (User u : d.users.values()) if (u != me && name.equals(u.prevName) && u.prevNameUntil > now) return true;
+        return false;
     }
 
     /** Signs in (or signs up) with a checked Google account. */
@@ -285,6 +292,7 @@ public class Store {
         }
         if (u.banned) throw new ApiException(403, "This account has been suspended. " + u.bannedReason);
         if (p.emailVerified() && u.email.equalsIgnoreCase(p.email())) u.emailVerified = true;
+        creditInvite(u);
         persist();
         return new Login(u.name, u.sessionVersion);
     }
@@ -295,7 +303,7 @@ public class Store {
         if (s.length() > 16) s = s.substring(0, 16);
         while (s.length() < 3) s += "x";
         String n = s;
-        for (int i = 2; d.users.containsKey(n) || n.equals("you") || n.equals("clipup"); i++) n = s + i;
+        for (int i = 2; d.users.containsKey(n) || n.equals("you") || n.equals("clipup") || reserved(n, null); i++) n = s + i;
         return n;
     }
 
@@ -353,6 +361,7 @@ public class Store {
         if (u == null) throw new ApiException("That link is no longer valid.");
         setPassword(u, pw);
         u.emailVerified = true; // they proved they read this inbox
+        creditInvite(u);
         persist();
     }
 
@@ -361,6 +370,7 @@ public class Store {
         User u = d.users.get(t.user);
         if (u == null || !u.email.equals(t.email)) throw new ApiException("That link is no longer valid.");
         u.emailVerified = true;
+        creditInvite(u);
         persist();
     }
 
@@ -450,6 +460,8 @@ public class Store {
             case "avatar": return this::avatar;
             case "onboarded": return (me, b, x) -> me.onboarded = true;
             case "username": return this::rename;
+            case "socials": return this::socials;
+            case "invited": return this::invited;
             case "resendVerify": return (me, b, x) -> resendVerify(me);
             case "email": return this::changeEmail;
             case "password": return this::changePassword;
@@ -461,6 +473,22 @@ public class Store {
 
     public Action offerAction(String id, String action) {
         return (me, b, x) -> offerStep(me, id, action, b);
+    }
+
+    /** What a public item page shows. Only for items that are listed on Discover right now. */
+    public record PublicItem(String owner, String ownerPhoto, String item, String cat, String desc, String want,
+                             String place, List<String> photos, boolean verified, int trades) {}
+
+    public synchronized PublicItem publicItem(String name, String chainId) {
+        User u = d.users.get(name == null ? "" : name.toLowerCase(Locale.ROOT));
+        if (u == null || u.banned) return null;
+        Chain c = u.chain(chainId);
+        if (c == null || !c.live()) return null;
+        Item it = c.cur();
+        List<String> ph = new ArrayList<>();
+        for (String id : it.photos()) ph.add(photoUrl(id));
+        return new PublicItem(u.name, photoUrl(u.photo), it.item, it.cat, it.desc,
+            c.want.isEmpty() ? "Open to offers" : c.want, u.locLabel, ph, u.idVerified, u.trades());
     }
 
     public DocStore.Photo photo(String id) {
@@ -523,6 +551,85 @@ public class Store {
         if (b.has("emailOffers")) me.emailOffers = b.path("emailOffers").asBoolean(true);
     }
 
+    /** The social sites a profile can link to, and what a handle on each may look like. */
+    static final Map<String, Pattern> SOCIALS = new LinkedHashMap<>();
+    static {
+        SOCIALS.put("instagram", Pattern.compile("[A-Za-z0-9._]{1,30}"));
+        SOCIALS.put("tiktok", Pattern.compile("[A-Za-z0-9._]{2,24}"));
+        SOCIALS.put("facebook", Pattern.compile("[A-Za-z0-9.]{5,50}"));
+        SOCIALS.put("youtube", Pattern.compile("[A-Za-z0-9._-]{3,30}"));
+        SOCIALS.put("x", Pattern.compile("[A-Za-z0-9_]{1,15}"));
+    }
+    private static final Map<String, String> SOCIAL_NAMES = Map.of("instagram", "Instagram", "tiktok", "TikTok",
+        "facebook", "Facebook", "youtube", "YouTube", "x", "X");
+
+    /** Turns "@name", "name" or a full profile link into just the handle; null if it isn't one. */
+    static String socialHandle(String site, String raw) {
+        String s = raw.trim();
+        if (s.isEmpty()) return "";
+        s = s.replaceFirst("(?i)^https?://", "").replaceFirst("(?i)^(www\\.|m\\.|mobile\\.)", "");
+        String host = switch (site) {
+            case "instagram" -> "instagram\\.com/";
+            case "tiktok" -> "tiktok\\.com/";
+            case "facebook" -> "(facebook|fb)\\.com/";
+            case "youtube" -> "youtube\\.com/";
+            default -> "(x|twitter)\\.com/";
+        };
+        s = s.replaceFirst("(?i)^" + host, "");
+        if (s.contains("/") && !s.endsWith("/")) return null; // a post or page link, not a profile
+        s = s.replaceAll("[/?#].*$", "").replaceFirst("^@", "");
+        return SOCIALS.get(site).matcher(s).matches() ? s : null;
+    }
+
+    private void socials(User me, JsonNode b, ObjectNode x) {
+        Map<String, String> next = new LinkedHashMap<>();
+        for (String site : SOCIALS.keySet()) {
+            String h = socialHandle(site, str(b, site, 200));
+            if (h == null) throw new ApiException("That doesn't look like a valid " + SOCIAL_NAMES.get(site) + " username. Enter it like @yourname.");
+            if (!h.isEmpty()) next.put(site, h);
+        }
+        me.socials = next;
+    }
+
+    // ---------- invites ----------
+
+    static final int INVITE_FIRST = 3, INVITE_FIRST_BOOSTS = 1, INVITE_SECOND = 10, INVITE_SECOND_BOOSTS = 3;
+
+    /** A new member says who invited them (from the invite link they used). Only within 2 days of joining. */
+    private void invited(User me, JsonNode b, ObjectNode x) {
+        String by = str(b, "by", 40).toLowerCase(Locale.ROOT);
+        if (!me.invitedBy.isEmpty() || by.isEmpty() || by.equals(me.name)) return;
+        if (System.currentTimeMillis() - me.joined > 2 * DAY_MS) return;
+        User inviter = d.users.get(by);
+        if (inviter == null || inviter.banned || inviter.email.equalsIgnoreCase(me.email)) return;
+        me.invitedBy = inviter.name;
+        creditInvite(me);
+    }
+
+    /** Counts a friend for their inviter once they've confirmed their email and have a checked, visible listing. */
+    private void creditInvite(User u) {
+        if (u == null || u.inviteCounted || u.invitedBy.isEmpty() || !u.emailVerified || u.banned) return;
+        boolean listed = false;
+        for (Chain c : u.chains) if (c.checked && !c.hidden && !c.items.isEmpty()) listed = true;
+        if (!listed) return;
+        User inviter = d.users.get(u.invitedBy);
+        if (inviter == null) return;
+        u.inviteCounted = true;
+        inviter.invites++;
+        count("invites");
+        if (inviter.invites == INVITE_FIRST) {
+            inviter.bonusBoosts += INVITE_FIRST_BOOSTS;
+            notify(inviter, "You earned a free boost on clipup", INVITE_FIRST
+                + " friends you invited have joined clipup and listed an item, so you've earned a free boost. "
+                + "Use it on My chain to show your item first on Discover for 24 hours.\n\nInvite " + (INVITE_SECOND - INVITE_FIRST)
+                + " more and you'll get " + INVITE_SECOND_BOOSTS + " more boosts.");
+        } else if (inviter.invites == INVITE_SECOND) {
+            inviter.bonusBoosts += INVITE_SECOND_BOOSTS;
+            notify(inviter, "You earned " + INVITE_SECOND_BOOSTS + " free boosts on clipup", INVITE_SECOND + " friends you invited have joined clipup. Thank you! You've earned " + INVITE_SECOND_BOOSTS
+                + " more free boosts. Use them on My chain.");
+        }
+    }
+
     private void deleteAccount(User me, JsonNode b, ObjectNode x) {
         if (!me.pwHash.isEmpty()) checkPassword(me, b);
         else if (!"DELETE".equals(str(b, "confirm", 10))) throw new ApiException("Type DELETE to confirm.");
@@ -537,17 +644,60 @@ public class Store {
         }
     }
 
-    /** A Google member can change the username they were given, during sign-up only. */
+    static final long RENAME_EVERY_MS = 30 * DAY_MS;
+
+    /** When this member may change their username next (0 = now). Free during sign-up, then once every 30 days. */
+    private long renameAfter(User me) {
+        if (!me.onboarded && me.chains.isEmpty()) return 0;
+        long next = me.renamedAt + RENAME_EVERY_MS;
+        return next > System.currentTimeMillis() ? next : 0;
+    }
+
+    /** Changes the username everywhere: offers, chats, reviews, reports, invites. The old name stays reserved for 30 days. */
     private void rename(User me, JsonNode b, ObjectNode x) {
         String name = str(b, "name", 40).toLowerCase(Locale.ROOT);
         if (name.equals(me.name)) return;
-        boolean used = !me.chains.isEmpty() || d.offers.stream().anyMatch(o -> o.involves(me.name));
-        if (me.onboarded || used) throw new ApiException("Your username can't be changed any more.");
-        checkName(name);
-        d.users.remove(me.name);
-        d.tokens.values().forEach(t -> { if (t.user.equals(me.name)) t.user = name; });
+        long after = renameAfter(me);
+        if (after > 0) {
+            throw new ApiException("You can change your username once every 30 days. Next change: "
+                + java.time.Instant.ofEpochMilli(after).atZone(ZoneOffset.UTC).toLocalDate() + ".");
+        }
+        boolean signup = !me.onboarded && me.chains.isEmpty();
+        boolean ownOld = name.equals(me.prevName) && me.prevNameUntil > System.currentTimeMillis();
+        if (!ownOld) checkName(name);
+        else if (d.users.containsKey(name)) throw new ApiException("That username is taken. Try another.");
+        String old = me.name;
+        for (Token t : d.tokens.values()) if (t.user.equals(old)) t.user = name;
+        for (Offer o : d.offers) {
+            if (o.from.equals(old)) o.from = name;
+            if (o.to.equals(old)) o.to = name;
+            if (o.meet != null && o.meet.by.equals(old)) o.meet.by = name;
+            for (ChatMsg m : o.chat) if (m.f.equals(old)) m.f = name;
+            if (o.hiddenFor.remove(old)) o.hiddenFor.add(name);
+            if (o.fromItem != null && o.fromItem.who.equals(old)) o.fromItem.who = name;
+            if (o.toItem != null && o.toItem.who.equals(old)) o.toItem.who = name;
+        }
+        for (Report r : d.reports) {
+            if (r.by.equals(old)) r.by = name;
+            if (r.u.equals(old)) r.u = name;
+        }
+        for (User u : d.users.values()) {
+            for (Review r : u.reviews) if (r.u.equals(old)) r.u = name;
+            if (u.hidden.remove(old)) u.hidden.add(name);
+            if (u.invitedBy.equals(old)) u.invitedBy = name;
+            for (Chain c : u.chains) {
+                if (c.viewers.remove(old)) c.viewers.add(name);
+                for (Item it : c.items) if (it.who.equals(old)) it.who = name;
+            }
+        }
+        d.users.remove(old);
         me.name = name;
         d.users.put(name, me);
+        if (!signup) {
+            me.renamedAt = System.currentTimeMillis();
+            me.prevName = old;
+            me.prevNameUntil = me.renamedAt + RENAME_EVERY_MS;
+        }
         x.put("renamed", name);
     }
 
@@ -614,11 +764,13 @@ public class Store {
     }
 
     private void boost(User me, Chain c) {
-        if (!"max".equals(me.activePlan(System.currentTimeMillis()))) throw new ApiException("Boosts come with the Max plan.");
-        if (me.boostCredits < 1) throw new ApiException("You've used this month's boost. A new one arrives next month.");
+        boolean max = "max".equals(me.activePlan(System.currentTimeMillis()));
         if (!c.live()) throw new ApiException("Only a listed item can be boosted.");
+        if (max && me.boostCredits > 0) me.boostCredits--;
+        else if (me.bonusBoosts > 0) me.bonusBoosts--;
+        else if (max) throw new ApiException("You've used this month's boost. A new one arrives next month.");
+        else throw new ApiException("You don't have a boost. Invite friends or get Max to earn one.");
         c.boostUntil = System.currentTimeMillis() + DAY_MS;
-        me.boostCredits--;
     }
 
     // ---------- my chains ----------
@@ -1090,6 +1242,7 @@ public class Store {
             c.checked = true;
             count("checked");
             apply(u, c, v);
+            creditInvite(u);
             persistQuietly();
         }
     }
@@ -1099,6 +1252,7 @@ public class Store {
         Chain c = u == null ? null : u.chain(chainId);
         if (c != null && c.cur() != null && photo.equals(String.join(",", c.cur().photos()))) {
             c.checked = true;
+            creditInvite(u);
             persistQuietly();
         }
     }
@@ -1410,6 +1564,14 @@ public class Store {
         m.put("hasPassword", !me.pwHash.isEmpty());
         m.put("onboarded", me.onboarded);
         m.put("canRename", !me.onboarded && me.chains.isEmpty());
+        m.put("renameAfter", renameAfter(me));
+        ObjectNode so = m.putObject("socials");
+        me.socials.forEach(so::put);
+        ObjectNode inv = m.putObject("invite");
+        inv.put("count", me.invites);
+        inv.put("first", INVITE_FIRST);
+        inv.put("second", INVITE_SECOND);
+        inv.put("canClaim", me.invitedBy.isEmpty() && System.currentTimeMillis() - me.joined < 2 * DAY_MS);
         m.put("mailLive", mailer.live());
         ObjectNode loc = m.putObject("loc");
         loc.put("label", me.locLabel);
@@ -1422,7 +1584,8 @@ public class Store {
         pl.put("cancelling", me.planCancelling);
         pl.put("limit", User.limitFor(plan));
         pl.put("active", me.activeChains());
-        pl.put("boosts", plan.equals("max") ? me.boostCredits : 0);
+        pl.put("boosts", (plan.equals("max") ? me.boostCredits : 0) + me.bonusBoosts);
+        pl.put("bonus", me.bonusBoosts);
         pl.put("manage", !me.paddleSubscription.isEmpty());
         ObjectNode id = m.putObject("id");
         id.put("verified", me.idVerified);
@@ -1583,6 +1746,8 @@ public class Store {
         for (Chain c : u.chains) {
             if (c.live() || (u == viewer && c.active())) items.addObject().put("item", c.cur().item).put("photo", photoUrl(c.cur().photo));
         }
+        ObjectNode so = p.putObject("socials");
+        u.socials.forEach(so::put);
         p.put("place", u.locLabel);
         if (u != viewer && u.lat != null && viewer.lat != null) {
             p.put("km", Math.round(haversine(viewer.lat, viewer.lng, u.lat, u.lng) * 10) / 10.0);
