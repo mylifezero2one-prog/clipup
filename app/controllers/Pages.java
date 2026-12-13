@@ -58,7 +58,7 @@ public class Pages extends Controller {
                 + "<title>" + TITLES.get(name) + " · clipup</title>"
                 + "<link rel=\"icon\" href=\"/favicon.ico\" sizes=\"48x48\"><link rel=\"icon\" type=\"image/png\" sizes=\"192x192\" href=\"/icon-192.png\">"
                 + "<link rel=\"stylesheet\" href=\"/assets/style.css\"></head><body class=\"legal\">"
-                + "<header><div class=\"top\"><a class=\"logo\" href=\"/\">clip<b>up</b> 📎</a></div></header>"
+                + "<header><div class=\"top\"><a class=\"logo\" href=\"/\"><img src=\"/icon-192.png\" alt=\"\" class=\"logoicon\">clip<b>up</b></a></div></header>"
                 + "<main><div class=\"legalnav\">" + nav + "</div><article class=\"card doc\">" + body + "</article>"
                 + "<p class=\"mut small\"><a href=\"/\">← Back to clipup</a></p></main></body></html>";
     }

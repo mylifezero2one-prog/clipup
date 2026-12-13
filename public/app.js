@@ -50,7 +50,7 @@ function notifyChanges(a,b){
   for(const o of b.offers||[]){const p=old[o.id];
     if(!p){if(o.dir==="in"&&o.status==="pending"){toast("New offer from "+o.who);return}continue}
     if(p.status==="pending"&&o.status==="accepted"&&o.dir==="out"){toast(o.who+" accepted your offer");return}
-    if(p.status!=="done"&&o.status==="done"){toast("Trade with "+o.who+" is done. Your chain moved up!");return}
+    if(p.status!=="done"&&o.status==="done"){toast("Trade with "+o.who+" is done. Your chain moved up.");return}
     if(o.meet&&o.meet.mine&&o.meet.status==="confirmed"&&(!p.meet||p.meet.status!=="confirmed")){toast(o.who+" confirmed the meetup");return}
     if(o.meet&&!o.meet.mine&&(!p.meet||p.meet.when!==o.meet.when||p.meet.place!==o.meet.place)){toast(o.who+" proposed a meetup");return}
     if(o.chat.length>p.chat.length&&o.chat[o.chat.length-1].f==="them"&&curRoom!==o.id){toast("New message from "+o.who);return}}
@@ -58,7 +58,7 @@ function notifyChanges(a,b){
   if(pa&&pb&&pb.rc>pa.rc&&pb.rv[0]){toast(pb.rv[0][0]+" left you a "+pb.rv[0][2]+"-star review");return}
   if(a.me.plan.name!==b.me.plan.name&&b.me.plan.name!=="free"){toast("You're on "+planName(b.me.plan.name)+" now. Enjoy!");return}
   if(b.me.id.credits>a.me.id.credits){toast("Payment received. You can start your ID check in Settings.");return}
-  if(!a.me.id.verified&&b.me.id.verified){toast("You're verified! ✅");return}
+  if(!a.me.id.verified&&b.me.id.verified){toast("You're verified.");return}
   const hid=b.me.chains.find(c=>c.hidden&&!(a.me.chains.find(x=>x.id===c.id)||{}).hidden);
   if(hid)toast("One of your listings was hidden. See My chain.")}
 async function poll(){if(!S.signedIn||document.hidden)return;try{setState(await api("/api/state"),true)}catch(e){}}
@@ -80,13 +80,14 @@ function loadScript(src){return new Promise((ok,bad)=>{const ex=document.querySe
 function av(name,photo,big){const a=el("div","av"+(big?" big":""));
   if(photo){const i=el("img");i.src=photo;i.alt="";a.appendChild(i);return a}
   a.textContent=(name||"?").replace(/[^a-z0-9]/gi,"").charAt(0).toUpperCase()||"?";
-  let h=0;for(const ch of name||"")h=(h*31+ch.charCodeAt(0))%360;a.style.background="hsl("+h+" 70% 45%)";a.style.color="#fff";return a}
+  let h=0;for(const ch of name||"")h=(h*31+ch.charCodeAt(0))%360;a.style.background="hsl("+h+" 35% 42%)";a.style.color="#fff";return a}
 function img(src,alt,cls){const i=el("img",cls);i.src=src;i.alt=alt||"";i.loading="lazy";return i}
 function thumbRow(urls){const p=el("div","path");urls.forEach(u=>{const s=el("span");if(u)s.appendChild(img(u,"","mini"));else s.textContent="•";p.appendChild(s)});return p}
 function timeOn(p){const d=p.days||0;if(d<1)return "new on clipup";if(d<30)return d+(d===1?" day":" days")+" on clipup";const m=Math.floor(d/30);if(m<12)return m+(m===1?" month":" months")+" on clipup";const y=Math.floor(m/12);return y+(y===1?" year":" years")+" on clipup"}
+function logoIcon(){const i=document.createElement("img");i.src="/icon-192.png";i.alt="";i.className="bigicon";return i}
 /** The trader info line: rating · trades · time on clipup · ✅ Verified. Plain text, not clickable. */
-function infoLine(u){const p=P(u);const parts=[p.rc?"⭐ "+p.r.toFixed(1):"No ratings yet",p.t+(p.t===1?" trade":" trades"),timeOn(p)];
-  const d=el("div","info",parts.join(" · "));if(p.v)d.appendChild(el("span","vbadge"," · ✅ Verified"));return d}
+function infoLine(u){const p=P(u);const parts=[p.rc?"★ "+p.r.toFixed(1):"No ratings yet",p.t+(p.t===1?" trade":" trades"),timeOn(p)];
+  const d=el("div","info",parts.join(" · "));if(p.v)d.appendChild(el("span","vbadge"," · Verified"));return d}
 /** Name row: picture + username (both open the profile), plan badge, optional tag. */
 function who(u,tag){const p=P(u);const h=el("div","hd");const a=av(p.n,p.photo);a.classList.add("tap");a.onclick=()=>profileModal(u);h.appendChild(a);
   const w=el("div","who");const nm=btn("name",p.n,()=>profileModal(u));w.appendChild(nm);
@@ -107,13 +108,13 @@ async function photoCheck(canvas){
   $("toast").classList.remove("on");return true}
 /** Photo picker. o.photo holds the chosen photo (a data URL, or the current /photos/ address). */
 function pf(o,required){const w=el("label","pick");const pv=el("img");pv.alt="Item photo";pv.hidden=!o.photo;if(o.photo)pv.src=o.photo;
-  const t=el("span","",o.photo?"Change photo":(required?"📷 Add a photo (required)":"📷 Add a photo"));
+  const t=el("span","",o.photo?"Change photo":(required?"Add a photo (required)":"Add a photo"));
   const i=el("input");i.type="file";i.accept="image/*";i.hidden=true;
   i.onchange=()=>{if(i.files[0])readPhoto(i.files[0],d=>{o.photo=d;pv.src=d;pv.hidden=false;t.textContent="Change photo"})};
   w.append(pv,t,i);return w}
 function catSel(v){const s=el("select");CATS.slice(1).forEach(x=>s.appendChild(new Option(x,x)));s.value=v||"Other";s.setAttribute("aria-label","Category");s.style.cssText="width:100%;margin-top:8px";return s}
 function descBox(){const t=el("textarea");t.placeholder="Describe it: condition, size, anything a trader should know";t.maxLength=300;t.setAttribute("aria-label","Description");return t}
-function locLine(p){const near=p.km!=null&&p.km<=5;return el("div","mut loc"+(near?" near":""),"📍 "+(p.place||"Location not shared")+(p.km!=null?" · "+(p.km<1?"under 1 km":p.km.toFixed(1)+" km")+" away · "+p.dir:""))}
+function locLine(p){const near=p.km!=null&&p.km<=5;return el("div","mut loc"+(near?" near":""),(p.place||"Location not shared")+(p.km!=null?" · "+(p.km<1?"under 1 km":p.km.toFixed(1)+" km")+" away · "+p.dir:""))}
 /** "By … you agree to the Terms and …" with real links. */
 function agree(lead,links){const p=el("p","mut small agree",lead);links.forEach(([t,h],i)=>{if(i)p.appendChild(document.createTextNode(i===links.length-1?" and ":", "));const a=el("a","",t);a.href=h;a.target="_blank";a.rel="noopener";p.appendChild(a)});p.appendChild(document.createTextNode("."));return p}
 function goPage(p){page=p;closeMenu();render();scrollTo(0,0)}
@@ -128,7 +129,7 @@ function handleHash(){
   else if(k==="plans")page="plans";
   else if(k==="settings")page="settings";
   else if(k==="idcheck"){page="settings";api("/api/id/refresh",{}).then(j=>{setState(j);const st=j.me.id;
-    toast(st.verified?"You're verified! ✅":st.status==="Declined"?"The ID check didn't pass."+(st.credits?" You have a free retry in Settings.":""):"Your ID check is being reviewed. We'll update your profile when it's done.")}).catch(()=>{})}}
+    toast(st.verified?"You're verified.":st.status==="Declined"?"The ID check didn't pass."+(st.credits?" You have a free retry in Settings.":""):"Your ID check is being reviewed. We'll update your profile when it's done.")}).catch(()=>{})}}
 function resetModal(token){
   modal(s=>{s.appendChild(el("h2","","Choose a new password"));
     const p1=field("password","New password ("+MIN_PW+"+ characters)","New password");p1.autocomplete="new-password";
@@ -145,7 +146,7 @@ function googleButton(box){
     google.accounts.id.renderButton(wrap,{theme:"outline",size:"large",text:"continue_with",shape:"pill",width:300})}).catch(()=>{wrap.remove()})}
 function auth(m){
   if(authMode==="landing")return; // the public homepage shows; the form opens from "Join free" / "Sign in"
-  const c=el("div","card auth");c.appendChild(el("div","big","📎"));
+  const c=el("div","card auth");c.appendChild(logoIcon());
   const title={signin:"Welcome back",signup:"Join clipup",forgot:"Forgot your password?"}[authMode];
   c.appendChild(el("h2","",title));
   c.appendChild(el("p","mut",authMode==="forgot"?"Enter your username or email. We'll send you a link to choose a new password."
@@ -183,11 +184,11 @@ function onboarding(m){
   if(step==="username"){c.appendChild(el("h2","","Choose your username"));c.appendChild(el("p","mut","This is how other traders see you."));
     const n=field("text","Username","Username",20);n.value=me.name;c.appendChild(n);
     c.appendChild(row(btn("pill","Continue",()=>{const v=n.value.trim().toLowerCase();if(v===me.name){next();return}doA("username",{name:v},null,()=>next())})))}
-  else if(step==="email"){c.appendChild(el("div","big","✉️"));c.appendChild(el("h2","","Confirm your email"));
+  else if(step==="email"){c.appendChild(el("h2","","Confirm your email"));
     c.appendChild(el("p","mut","We sent a link to "+me.email+". Open it to confirm your email. You can also do this later in Settings."));
     c.appendChild(row(btn("pill","I've confirmed it",()=>api("/api/state").then(j=>{setState(j);if(j.me.emailVerified){toast("Email confirmed");}else toast("Not confirmed yet. Check your inbox and spam folder.")})),
       btn("pill g","Resend link",()=>doA("resendVerify",{},"Sent again. Check your inbox.")),btn("lnk","Skip for now",next)))}
-  else if(step==="location"){c.appendChild(el("div","big","📍"));c.appendChild(el("h2","","Where are you?"));
+  else if(step==="location"){c.appendChild(el("h2","","Where are you?"));
     c.appendChild(el("p","mut","Traders near you show first. Others see only your area name and a rough distance, never your address."));
     locForm(c,()=>next());c.appendChild(row(btn("lnk","Skip for now",next)))}
   else if(step==="start"){c.appendChild(el("h2","","Start your first chain"));c.appendChild(el("p","mut","Pick something small you own. You'll trade it for something a little better, again and again."));
@@ -255,10 +256,10 @@ function adBlock(){const ads=S.services&&S.services.ads;if(!ads)return null;
 const seenSent=new Set();
 function markSeen(ids){const fresh=ids.filter(i=>!seenSent.has(i));if(!fresh.length)return;fresh.forEach(i=>seenSent.add(i));api("/api/do/seen",{ids:fresh}).catch(()=>{})}
 function discover(m){
-  m.appendChild(el("h2","","What people have, and what they want"));
   const L=ME().loc.label;
+  m.appendChild(el("h2","",L?"Trades near you":"Items up for trade"));
   const top=el("div","row");top.style.marginBottom="12px";top.appendChild(btn("pill g small","Trading rules",rulesModal));
-  if(!L)top.appendChild(btn("lnk","📍 Set your location to see what's near you",()=>goPage("settings")));
+  if(!L)top.appendChild(btn("lnk setloc","Set your location to see items near you",()=>goPage("settings")));
   m.appendChild(top);
   const f=el("input","f");f.type="search";f.placeholder="Search items";f.value=q;f.setAttribute("aria-label","Search items");f.style.width="100%";f.style.marginBottom="10px";
   f.oninput=()=>{q=f.value;list()};m.appendChild(f);
@@ -266,12 +267,12 @@ function discover(m){
   const box=el("div");m.appendChild(box);
   function card(t,mine){
     const c=el("div","card");c.appendChild(who(mine?ME().name:t.u,mine?"Yours":null));
-    if(t.boosted)c.appendChild(el("span","tag boost","🚀 Boosted"));
+    if(t.boosted)c.appendChild(el("span","tag boost","Boosted"));
     if(t.photo)c.appendChild(img(t.photo,t.item,"ph"));
     const hv=el("div","have");const d=el("div");d.appendChild(el("span","mut","Has · "+t.cat));d.appendChild(el("b","",t.item));d.appendChild(el("span","mut","Looking for: "+t.want));hv.appendChild(d);c.appendChild(hv);
     if(t.desc)c.appendChild(el("p","dsc",t.desc));
-    if(t.restricted)c.appendChild(el("span","tag warn","⚠️ Restricted · collectible, in-person only"));
-    c.appendChild(mine?el("div","mut loc","📍 "+(L||"No location set")):locLine(P(t.u)));
+    if(t.restricted)c.appendChild(el("span","tag warn","Restricted: collectible, in person only"));
+    c.appendChild(mine?el("div","mut loc",L||"No location set"):locLine(P(t.u)));
     c.appendChild(thumbRow(t.history));
     if(!mine){c.appendChild(btn("pill","Offer a trade",()=>offerModal(t)));const rp=btn("pill g","Report",()=>reportModal(t.u,t.chain,t.item));rp.style.marginLeft="8px";c.appendChild(rp)}
     return c}
@@ -286,8 +287,8 @@ function discover(m){
       box.appendChild(card(t));n++;if(n%6===0){const ad=adBlock();if(ad)box.appendChild(ad)}});
     markSeen(r.map(t=>t.u+"/"+t.chain));
     if(!r.length){const e=el("div","card empty");
-      if(!S.traders.length){e.appendChild(el("div","big","🌱"));e.appendChild(el("b","","You're early!"));
-        e.appendChild(el("p","mut","No one else has listed an item yet. Start your chain, then invite friends so you have someone to trade with."));
+      if(!S.traders.length){e.appendChild(el("b","","No items here yet"));
+        e.appendChild(el("p","mut","List something to start your chain, then invite friends so you have someone to trade with."));
         e.appendChild(row(btn("pill",ME().chains.length?"Invite friends":"Start my chain",()=>{if(!ME().chains.length){goPage("chain");return}share()})))}
       else e.appendChild(el("p","mut","Nothing matches. Try another word or category."));
       box.appendChild(e)}}
@@ -299,10 +300,10 @@ async function share(){const url=location.origin;const t="Join me on clipup: tra
 function profileModal(u){const p=P(u);
   modal(s=>{
     const h=el("div","hd");h.appendChild(av(p.n,p.photo,true));const w=el("div");const nm=el("div","pname");nm.appendChild(el("b","",p.n));
-    if(p.v)nm.appendChild(el("span","vbadge"," ✅ Verified"));if(p.plan)nm.appendChild(el("span","tag plan "+p.plan,planName(p.plan)));w.appendChild(nm);
-    w.appendChild(el("div","mut",timeOn(p)+(p.place?" · 📍 "+p.place:"")));h.appendChild(w);s.appendChild(h);
+    if(p.v)nm.appendChild(el("span","vbadge"," Verified"));if(p.plan)nm.appendChild(el("span","tag plan "+p.plan,planName(p.plan)));w.appendChild(nm);
+    w.appendChild(el("div","mut",timeOn(p)+(p.place?" · "+p.place:"")));h.appendChild(w);s.appendChild(h);
     const g=el("div","stats");const stat=(a,b2)=>{const d=el("div");d.appendChild(el("b","",a));d.appendChild(el("span","mut",b2));g.appendChild(d)};
-    stat(p.t,"completed trades");stat(p.t+p.c?Math.round(p.t/(p.t+p.c)*100)+"%":"–","finished");stat(p.rc?p.r.toFixed(1)+" ⭐":"–",p.rc+(p.rc===1?" review":" reviews"));s.appendChild(g);
+    stat(p.t,"completed trades");stat(p.t+p.c?Math.round(p.t/(p.t+p.c)*100)+"%":"–","finished");stat(p.rc?p.r.toFixed(1)+" ★":"–",p.rc+(p.rc===1?" review":" reviews"));s.appendChild(g);
     s.appendChild(el("div","mut",p.c?p.c+" cancelled "+(p.c===1?"trade":"trades"):"No cancelled trades"));
     if(p.items&&p.items.length){const ih=el("b","","Trading now");ih.style.cssText="display:block;margin-top:14px";s.appendChild(ih);
       const st=el("div","strip left");p.items.forEach(it=>{const d=el("div","mini-item");if(it.photo)d.appendChild(img(it.photo,it.item,"sq"));d.appendChild(el("span","mut",it.item));st.appendChild(d)});s.appendChild(st)}
@@ -313,7 +314,7 @@ function profileModal(u){const p=P(u);
 function avatarModal(){let cropper=null;
   modal(s=>{s.appendChild(el("h2","","Profile photo"));s.appendChild(el("p","mut","Pick a photo, then drag to choose what shows in the circle."));
     const stage=el("div","cropstage");const im=el("img");im.alt="";stage.appendChild(im);stage.hidden=true;
-    const pick=el("label","pick");const t=el("span","","📷 Choose a photo");const i=el("input");i.type="file";i.accept="image/*";i.hidden=true;pick.append(t,i);s.append(pick,stage);
+    const pick=el("label","pick");const t=el("span","","Choose a photo");const i=el("input");i.type="file";i.accept="image/*";i.hidden=true;pick.append(t,i);s.append(pick,stage);
     i.onchange=()=>{const f=i.files[0];if(!f)return;if(!/^image\//.test(f.type)){toast("Pick a photo (JPG or PNG)");return}
       const r=new FileReader();r.onload=()=>{im.src=r.result;stage.hidden=false;t.textContent="Choose another photo";
         Promise.all([loadScript("/assets/lib/cropper.min.js"),loadCss("/assets/lib/cropper.min.css")]).then(()=>{if(cropper)cropper.destroy();cropper=new Cropper(im,{aspectRatio:1,viewMode:1,dragMode:"move",autoCropArea:1,background:false})}).catch(()=>toast("The cropper couldn't load"))};r.readAsDataURL(f)};
@@ -364,7 +365,7 @@ function offerCard(o){
     c.appendChild(swapRow(o.myPhoto,o.myItem,o.theirPhoto,o.theirItem,"Yours","Theirs"));
     c.appendChild(locLine(P(o.who)));
     c.appendChild(el("p","mut","“"+o.msg+"”"));
-    if(o.meet)c.appendChild(el("div","mut loc","📅 "+o.meet.place+" · "+o.meet.when+" · "+o.meet.status));
+    if(o.meet)c.appendChild(el("div","mut loc meet",o.meet.place+" · "+o.meet.when+" · "+o.meet.status));
     if(o.status==="accepted"&&o.myDone)c.appendChild(el("p","dsc","You marked the swap as done. Waiting for "+o.who+" to confirm."));
     if(o.status==="accepted"&&o.theirDone&&!o.myDone)c.appendChild(el("p","dsc",o.who+" marked the swap as done. Confirm when you have the item."));
     const r=el("div","row");
@@ -377,7 +378,7 @@ function offerCard(o){
 function complete(o){
   modal(s=>{s.appendChild(el("h2","","Before you swap"));s.appendChild(el("p","mut","Tick each one to finish the trade. "+o.who+" confirms on their side too."));
     const p=P(o.who);if(p.place)s.appendChild(el("p","mut","They are in "+p.place+(p.km!=null?", about "+p.km.toFixed(1)+" km away":"")+". Pick a public place that suits you both."));
-    if(o.meet)s.appendChild(el("p","dsc","📅 Meetup: "+o.meet.place+" · "+o.meet.when+(o.meet.status==="confirmed"?" (confirmed)":" (not confirmed yet)")));else s.appendChild(btn("pill g","Arrange meetup first",()=>room(o.id)));
+    if(o.meet)s.appendChild(el("p","dsc","Meetup: "+o.meet.place+" · "+o.meet.when+(o.meet.status==="confirmed"?" (confirmed)":" (not confirmed yet)")));else s.appendChild(btn("pill g","Arrange meetup first",()=>room(o.id)));
     const ck=[];["We will meet in a public place","I will check the item first","We both agree it is a fair swap"].forEach(t=>{const l=el("label");const i=el("input");i.type="checkbox";i.onchange=()=>{fin.disabled=!ck.every(x=>x.checked)};ck.push(i);l.append(i,document.createTextNode(t));s.appendChild(l)});
     const fin=btn("pill ok","Trade done",()=>offA(o.id,"complete",{},null,()=>{const o2=findOffer(o.id);
       if(o2&&o2.status==="done"){closeM();toast("Chain moved up: "+o.theirItem);goPage("chain");rateModal(o2,true)}
@@ -392,10 +393,10 @@ function room(id,bot,keep){
     s.appendChild(el("h2","","Trade with "+o.who));s.appendChild(infoLine(o.who));
     s.appendChild(locLine(P(o.who)));
     s.appendChild(swapRow(o.myPhoto,o.myItem,o.theirPhoto,o.theirItem,"Yours","Theirs"));
-    if(o.myRestricted)s.appendChild(el("p","dsc","⚠️ Restricted item: trade in person, in a busy public place, in daylight."));
+    if(o.myRestricted)s.appendChild(el("p","dsc","Restricted item: trade in person, in a busy public place, in daylight."));
     if(o.status==="accepted"){
       s.appendChild(el("b","","Meetup"));
-      if(o.meet){const mp=el("p","dsc","📅 "+o.meet.place+" · "+o.meet.when);const tg=el("span","tag "+o.meet.status,o.meet.status);tg.style.marginLeft="8px";mp.appendChild(tg);s.appendChild(mp);
+      if(o.meet){const mp=el("p","dsc","Meetup: "+o.meet.place+" · "+o.meet.when);const tg=el("span","tag "+o.meet.status,o.meet.status);tg.style.marginLeft="8px";mp.appendChild(tg);s.appendChild(mp);
         if(o.meet.status==="proposed"&&!o.meet.mine)s.appendChild(btn("pill ok","Confirm this meetup",()=>offA(id,"confirmMeet",{},"Meetup confirmed")))}
       else s.appendChild(el("p","mut","No meetup yet. Pick a busy public place, in daylight if you can."));
       const pr=el("div","row");pr.style.marginTop="6px";
@@ -478,8 +479,8 @@ function chainCard(c,me){
   else if(c.hidden)tags.appendChild(el("span","tag warn","Hidden"));
   else if(!c.listed)tags.appendChild(el("span","tag pending","Paused"));
   else tags.appendChild(el("span","tag accepted","Listed"));
-  if(c.boosted)tags.appendChild(el("span","tag boost","🚀 Boosted"));
-  if(c.views!=null)tags.appendChild(el("span","tag","👁 "+c.views+(c.views===1?" view":" views")+" · "+c.offers+(c.offers===1?" offer":" offers")));
+  if(c.boosted)tags.appendChild(el("span","tag boost","Boosted"));
+  if(c.views!=null)tags.appendChild(el("span","tag",c.views+(c.views===1?" view":" views")+" · "+c.offers+(c.offers===1?" offer":" offers")));
   card.appendChild(tags);
   if(c.hidden){const hb=el("div","hidbox");hb.appendChild(el("b","","This listing is hidden"));hb.appendChild(el("div","",c.hiddenReason));
     if(!c.appealed)hb.appendChild(btn("pill g","Appeal",()=>confirmModal("Appeal this decision?","An automatic reviewer looks at it again, more carefully. You can appeal once, and the result is final.","Appeal",()=>doA("appeal",{chain:c.id},"Appeal sent. You'll get an email with the result.",closeM))));
@@ -488,12 +489,12 @@ function chainCard(c,me){
   if(cu.photo)card.appendChild(img(cu.photo,cu.item,"ph"));
   const hv=el("div","have");const d=el("div");d.appendChild(el("span","mut",c.active?"You have now":"You kept"));d.appendChild(el("b","",cu.item));hv.appendChild(d);card.appendChild(hv);
   if(cu.desc)card.appendChild(el("p","dsc",cu.desc));
-  const tg2=el("div");tg2.appendChild(el("span","tag",cu.cat));if(cu.restricted)tg2.appendChild(el("span","tag warn","⚠️ Restricted · collectible, in-person only"));card.appendChild(tg2);
-  card.appendChild(el("div","mut loc","📍 "+(me.loc.label?"Shared from "+me.loc.label:"No location set")));
+  const tg2=el("div");tg2.appendChild(el("span","tag",cu.cat));if(cu.restricted)tg2.appendChild(el("span","tag warn","Restricted: collectible, in person only"));card.appendChild(tg2);
+  card.appendChild(el("div","mut loc",me.loc.label?"Shared from "+me.loc.label:"No location set"));
   if(c.active){
     const r=el("div","row");r.style.marginTop="10px";
     r.append(btn("pill g","Edit photo & details",()=>editModal(c)),btn("pill g","I swapped this outside clipup",()=>outsideModal(c)));
-    if(me.plan.name==="max"&&c.listed&&!c.hidden&&!c.boosted)r.appendChild(btn("pill boostbtn",me.plan.boosts?"🚀 Boost (1 left this month)":"🚀 Boost used this month",()=>{if(!me.plan.boosts){toast("Your next free boost arrives next month.");return}confirmModal("Boost "+cu.item+"?","It shows first on Discover for 24 hours. You get one free boost each month on Max.","Boost",()=>doA("boost",{chain:c.id},"Boosted for 24 hours!",closeM))}));
+    if(me.plan.name==="max"&&c.listed&&!c.hidden&&!c.boosted)r.appendChild(btn("pill boostbtn",me.plan.boosts?"Boost (1 left this month)":"Boost used this month",()=>{if(!me.plan.boosts){toast("Your next free boost arrives next month.");return}confirmModal("Boost "+cu.item+"?","It shows first on Discover for 24 hours. You get one free boost each month on Max.","Boost",()=>doA("boost",{chain:c.id},"Boosted for 24 hours!",closeM))}));
     card.appendChild(r);
     const wr=el("div","row");wr.style.marginTop="10px";const wi=el("input","f");wi.placeholder="What are you looking for?";wi.value=c.want;wi.maxLength=60;wi.setAttribute("aria-label","Looking for");
     wi.onchange=()=>{const v=wi.value.trim();const bn=banned(v);if(bn){toast(bn);wi.value=c.want;return}doA("want",{chain:c.id,want:v},"Updated")};wr.appendChild(wi);card.appendChild(wr);
@@ -510,7 +511,7 @@ function chainCard(c,me){
   card.appendChild(dt);
   // share
   const upTo=c.items.slice(0,c.curIdx+1);
-  if(upTo.length>1||c.active){const sh=el("div","share");sh.appendChild(el("b","","📎 "+me.name+"'s trade-up chain"));
+  if(upTo.length>1||c.active){const sh=el("div","share");sh.appendChild(el("b","",me.name+"'s trade-up chain"));
     const strip=el("div","strip");upTo.forEach((x,i)=>{if(i)strip.appendChild(el("span","","→"));strip.appendChild(x.photo?img(x.photo,x.item,"sq"):el("span","",x.item))});sh.appendChild(strip);
     sh.appendChild(el("div","p2",upTo.map(x=>x.item).join(" → ")));
     sh.appendChild(el("div","",(upTo.length-1)+" trades"+(c.goal?" · heading for "+c.goal:"")));
@@ -525,12 +526,12 @@ function myChain(m){
   const room=pl.active<pl.limit;
   acc.appendChild(el("p","mut",planName(pl.name)+" plan · "+pl.active+" of "+pl.limit+(pl.limit===1?" item":" items")+" in use"));
   const ac=itemForm("start",null);ac.hidden=true;
-  const addB=btn("pill"+(room?"":" disabled"),"➕ Add a new item",()=>{if(!room){toast(pl.limit===1?"You can trade 1 item at a time on Free. Keep or delete your item, or upgrade to Pro for 3.":"You've reached your plan's limit. Keep or delete an item"+(pl.name!=="max"?", or upgrade":"")+".");return}ac.hidden=!ac.hidden});
+  const addB=btn("pill"+(room?"":" disabled"),"Add a new item",()=>{if(!room){toast(pl.limit===1?"You can trade 1 item at a time on Free. Keep or delete your item, or upgrade to Pro for 3.":"You've reached your plan's limit. Keep or delete an item"+(pl.name!=="max"?", or upgrade":"")+".");return}ac.hidden=!ac.hidden});
   addB.setAttribute("aria-disabled",String(!room));acc.appendChild(addB);
   if(!room){acc.appendChild(el("p","mut",pl.limit===1?"You can trade 1 item at a time on Free. Keep or delete your item, or upgrade to Pro for 3.":"You're using all "+pl.limit+" spaces on "+planName(pl.name)+". Keep or delete an item to add another."));
     if(pl.name!=="max")acc.appendChild(btn("lnk","See plans →",()=>goPage("plans")))}
   acc.appendChild(ac);m.appendChild(acc);
-  if(!me.chains.length){const e=el("div","card empty");e.appendChild(el("div","big","📎"));e.appendChild(el("b","","No items yet"));e.appendChild(el("p","mut","Add your first item above to start a trade-up chain."));m.appendChild(e);return}
+  if(!me.chains.length){const e=el("div","card empty");e.appendChild(el("b","","No items yet"));e.appendChild(el("p","mut","Add your first item above to start a trade-up chain."));m.appendChild(e);return}
   me.chains.forEach(c=>m.appendChild(chainCard(c,me)));
   const ad=adBlock();if(ad)m.appendChild(ad)}
 
@@ -540,22 +541,22 @@ function settings(m){const me=ME();
   const sec=(title,build)=>{const c=el("div","card set");c.appendChild(el("h3","",title));build(c);m.appendChild(c)};
   sec("Profile photo",c=>{const h=el("div","hd");h.appendChild(av(me.name,me.photo,true));const w=el("div");w.appendChild(el("b","",me.name));w.appendChild(el("div","mut",me.photo?"Your photo shows on your listings and profile.":"Showing your coloured letter."));h.appendChild(w);c.appendChild(h);
     c.appendChild(row(btn("pill g",me.photo?"Change photo":"Add a photo",avatarModal),btn("pill g","View my profile",()=>profileModal("you"))))});
-  sec("Email",c=>{const e=el("div");e.appendChild(el("span","","✉️ "+me.email+" "));e.appendChild(el("span","tag "+(me.emailVerified?"accepted":"pending"),me.emailVerified?"confirmed":"not confirmed"));c.appendChild(e);
+  sec("Email",c=>{const e=el("div");e.appendChild(el("span","",me.email+" "));e.appendChild(el("span","tag "+(me.emailVerified?"accepted":"pending"),me.emailVerified?"confirmed":"not confirmed"));c.appendChild(e);
     if(!me.emailVerified)c.appendChild(el("p","mut","Confirm your email so clipup can send you offer alerts and help you reset your password."));
     c.appendChild(row(!me.emailVerified?btn("pill g","Resend confirmation",()=>doA("resendVerify",{},"Sent. Check your inbox and spam folder.")):null,me.hasPassword?btn("pill g","Change email",emailModal):null))});
-  sec("Location",c=>{c.appendChild(el("p","mut",me.loc.label?"📍 "+me.loc.label+(me.loc.lat!=null?" (exact distances on)":""):"No location set. Traders near you show first once you add one."));
+  sec("Location",c=>{c.appendChild(el("p","mut",me.loc.label?me.loc.label+(me.loc.lat!=null?" (exact distances on)":""):"No location set. Traders near you show first once you add one."));
     locForm(c,null);if(me.loc.label)c.appendChild(row(btn("pill g","Remove my location",()=>doA("location",{label:""},"Location removed"))))});
   sec("Notifications",c=>{const t=el("label");const cb=el("input");cb.type="checkbox";cb.checked=me.emailOffers;cb.onchange=()=>doA("settings",{emailOffers:cb.checked},cb.checked?"Offer emails on":"Offer emails off");
     t.append(cb,document.createTextNode(" Email me when I get an offer or one is accepted"));c.appendChild(t);
     if(!me.emailVerified)c.appendChild(el("div","mut","Emails are sent once your email is confirmed."))});
   sec("Verification",c=>{const id=me.id;
-    if(id.verified){c.appendChild(el("p","","✅ You're verified. The badge shows on your profile and listings."));return}
-    c.appendChild(el("p","mut","Get the ✅ Verified badge by checking your ID card and a selfie. It costs $1.99 once and includes one free retry. Your ID photo isn't stored by clipup."));
+    if(id.verified){c.appendChild(el("p","","You're verified. The badge shows on your profile and listings."));return}
+    c.appendChild(el("p","mut","Get the Verified badge by checking your ID card and a selfie. It costs $1.99 once and includes one free retry. Your ID photo isn't stored by clipup."));
     if(id.status==="In Progress"||id.status==="In Review")c.appendChild(el("p","dsc","Your ID check is "+(id.status==="In Review"?"being reviewed":"in progress")+"."));
     if(id.status==="Declined")c.appendChild(el("p","dsc","Your last ID check didn't pass."+(id.credits?" You have a free retry.":"")));
     if(!S.services.ids){c.appendChild(el("p","mut","ID checks are coming soon."));return}
     if(id.credits>0)c.appendChild(row(btn("pill ok","Start ID check",()=>api("/api/id/start",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message))),
-      (id.status==="In Progress"||id.status==="In Review")?btn("pill g","Check my status",()=>api("/api/id/refresh",{}).then(j=>{setState(j);toast(j.me.id.verified?"You're verified! ✅":"Status: "+(j.me.id.status||"waiting"))}).catch(e=>toast(e.message))):null));
+      (id.status==="In Progress"||id.status==="In Review")?btn("pill g","Check my status",()=>api("/api/id/refresh",{}).then(j=>{setState(j);toast(j.me.id.verified?"You're verified.":"Status: "+(j.me.id.status||"waiting"))}).catch(e=>toast(e.message))):null));
     else{c.appendChild(row(btn("pill","Get verified ($1.99)",()=>checkout("idcheck"))));c.appendChild(agree("By paying, you agree to the ",[["Terms","/terms"],["Refund Policy","/refunds"]]))}});
   sec("Plan",c=>{const pl=me.plan;
     c.appendChild(el("p","",planName(pl.name)+" plan"+(pl.name!=="free"?" · "+(pl.interval==="year"?"yearly":"monthly")+" · "+(pl.cancelling?"ends ":"renews ")+new Date(pl.until-86400000).toLocaleDateString():"")));
@@ -584,7 +585,7 @@ let paddleReady=null;
 function paddle(){const cfg=S.services&&S.services.paddle;if(!cfg)return Promise.reject(new Error("Payments are coming soon."));
   if(!paddleReady)paddleReady=loadScript("https://cdn.paddle.com/paddle/v2/paddle.js").then(()=>{
     if(cfg.token.startsWith("test_"))Paddle.Environment.set("sandbox");
-    Paddle.Initialize({token:cfg.token,eventCallback:e=>{if(e&&e.name==="checkout.completed"){toast("Payment done! Updating your account…");let n=0;const t=setInterval(()=>{poll();if(++n>10)clearInterval(t)},2000)}}})});
+    Paddle.Initialize({token:cfg.token,eventCallback:e=>{if(e&&e.name==="checkout.completed"){toast("Payment received. Updating your account…");let n=0;const t=setInterval(()=>{poll();if(++n>10)clearInterval(t)},2000)}}})});
   return paddleReady}
 function checkout(product){const cfg=S.services&&S.services.paddle;if(!cfg){toast("Payments are coming soon.");return}
   paddle().then(()=>Paddle.Checkout.open({items:[{priceId:cfg.prices[product],quantity:1}],customer:{email:ME().email},customData:{user:ME().name}})).catch(e=>toast(e.message||"Checkout couldn't open. Try again."))}
