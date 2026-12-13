@@ -626,7 +626,7 @@ function plans(m){const me=ME(),cur=me.plan.name;
 function closeMenu(){$("menu").hidden=true}
 function openMenu(){const mn=$("menu");mn.textContent="";
   const it=(t,f)=>{const b=btn("mi",t,()=>{closeMenu();f()});mn.appendChild(b)};
-  it("Profile",()=>profileModal("you"));it("Settings",()=>goPage("settings"));it("Plans",()=>goPage("plans"));it("Log out",logout);
+  it("Profile",()=>profileModal("you"));it("Settings",()=>goPage("settings"));it("Plans",()=>goPage("plans"));if(canInstall())it("Install app",installApp);it("Log out",logout);
   mn.hidden=false}
 document.addEventListener("click",e=>{if(!$("menu").hidden&&!$("menu").contains(e.target)&&!$("meBtn").contains(e.target))closeMenu()});
 function updateBadge(){
@@ -652,6 +652,22 @@ $("lpJoin").onclick=toAuth("signup");$("lpSignin").onclick=toAuth("signin");
 $("meBtn").onclick=e=>{e.stopPropagation();if(!S.me||!S.me.onboarded){if(S.me)logout();return}if($("menu").hidden)openMenu();else closeMenu()};
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)poll()});
 window.addEventListener("hashchange",()=>{handleHash();render()});
+/* ---------- install as an app ---------- */
+let installEvt=null;
+const isStandalone=()=>matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
+const isIOS=()=>/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+function canInstall(){return !isStandalone()&&(installEvt||isIOS())}
+function showInstall(){const b=$("lpApp");if(b)b.hidden=!canInstall()}
+function installApp(){
+  if(installEvt){installEvt.prompt();installEvt.userChoice.then(c=>{if(c.outcome==="accepted"){installEvt=null;showInstall();toast("clipup is on your home screen.")}});return}
+  if(isIOS())modal(s=>{s.appendChild(el("h2","","Add clipup to your home screen"));
+    const ol=el("ol","lp-steps");["Tap the Share button at the bottom of Safari (the square with an arrow).","Scroll down and tap Add to Home Screen.","Tap Add. clipup now opens like an app."].forEach(t=>ol.appendChild(el("li","",t)));s.appendChild(ol);
+    s.appendChild(row(btn("pill","Got it",closeM)))})}
+window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();installEvt=e;showInstall()});
+window.addEventListener("appinstalled",()=>{installEvt=null;showInstall()});
+if($("lpApp"))$("lpApp").onclick=installApp;
+if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
+showInstall();
 handleHash();
-api("/api/state").then(j=>setState(j)).catch(e=>{S={signedIn:false};render();toast(e.message)});
+api("/api/state").then(j=>setState(j)).catch(e=>{S={signedIn:false};render();toast(navigator.onLine?e.message:"You're offline. Check your internet and try again.")});
 render();

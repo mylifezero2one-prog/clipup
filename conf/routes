@@ -34,6 +34,9 @@ GET     /favicon.ico               controllers.Assets.at(path="/public", file="f
 GET     /icon-192.png              controllers.Assets.at(path="/public", file="icon-192.png")
 GET     /icon-512.png              controllers.Assets.at(path="/public", file="icon-512.png")
 GET     /og-image.png              controllers.Assets.at(path="/public", file="og-image.png")
+GET     /manifest.webmanifest      controllers.Assets.at(path="/public", file="manifest.webmanifest")
+GET     /sw.js                     controllers.Assets.at(path="/public", file="sw.js")
+GET     /icon-maskable-512.png     controllers.Assets.at(path="/public", file="icon-maskable-512.png")
 GET     /apple-touch-icon.png      controllers.Assets.at(path="/public", file="apple-touch-icon.png")
 
 # Public pages (no sign-in needed)
