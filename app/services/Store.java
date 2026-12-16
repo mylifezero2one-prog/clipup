@@ -38,6 +38,7 @@ import models.Offer;
 import models.Report;
 import models.Review;
 import models.Token;
+import models.PushSub;
 import models.User;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -85,6 +86,7 @@ public class Store {
     private final Judge judge;
     private final Paddle paddle;
     private final Services services;
+    private Pusher pusher = Pusher.OFF;
     private final Data d = new Data();
     /** What each record looked like when last saved, so only changed records are written. */
     private final Map<String, String> saved = new HashMap<>();
@@ -96,10 +98,11 @@ public class Store {
     private String base = "";
 
     @Inject
-    public Store(Config config, JdbcDocStore db, Mailer mailer, AiJudge judge, Paddle paddle, GoogleAuth google, Didit didit) {
+    public Store(Config config, JdbcDocStore db, Mailer mailer, AiJudge judge, Paddle paddle, GoogleAuth google, Didit didit, Pusher pusher) {
         this(config, (DocStore) db, mailer, judge, paddle,
             new Services(google.live() ? google.clientId() : "", didit.live() && paddle.checkoutOpen(),
                 paddle.checkoutOpen() ? paddle.pageConfig() : null, get(config, "clipup.ads.client"), get(config, "clipup.ads.slot")));
+        this.pusher = pusher;
         timer.scheduleAtFixedRate(this::weeklySummary, 1, 60, TimeUnit.MINUTES);
         timer.scheduleAtFixedRate(this::sweep, 5, 60, TimeUnit.MINUTES);
     }
@@ -466,6 +469,8 @@ public class Store {
             case "email": return this::changeEmail;
             case "password": return this::changePassword;
             case "settings": return this::settings;
+            case "pushOn": return this::pushOn;
+            case "pushOff": return this::pushOff;
             case "deleteAccount": return this::deleteAccount;
             default: throw new ApiException(404, "Unknown action");
         }
@@ -545,6 +550,39 @@ public class Store {
         if (pw.length() < MIN_PASSWORD) throw new ApiException("Use a password of at least " + MIN_PASSWORD + " characters.");
         setPassword(me, pw);
         x.put("sessionVersion", me.sessionVersion);
+    }
+
+    /** Remembers a phone or computer where the member turned on pop-up notifications. */
+    private void pushOn(User me, JsonNode b, ObjectNode x) {
+        String ep = b.path("endpoint").asText("").trim();
+        String p256dh = b.path("p256dh").asText("").trim(), auth = b.path("auth").asText("").trim();
+        need(ep.startsWith("https://") && ep.length() <= 1000 && !p256dh.isEmpty() && p256dh.length() <= 200
+            && !auth.isEmpty() && auth.length() <= 100, "That device can't get notifications.");
+        // One device belongs to whoever turned it on last (people can share a phone).
+        for (User u : d.users.values()) u.pushSubs.removeIf(s -> s.endpoint.equals(ep));
+        me.pushSubs.add(new PushSub(ep, p256dh, auth));
+        while (me.pushSubs.size() > 10) me.pushSubs.remove(0);
+    }
+
+    private void pushOff(User me, JsonNode b, ObjectNode x) {
+        String ep = b.path("endpoint").asText("");
+        me.pushSubs.removeIf(s -> s.endpoint.equals(ep));
+    }
+
+    /** Sends a pop-up notification to every device where this member turned them on. */
+    private void push(User to, String title, String body, String tag) {
+        if (to == null || to.pushSubs.isEmpty()) return;
+        String name = to.name;
+        pusher.send(to.pushSubs, title, body, base + "/#offers", tag, gone -> {
+            synchronized (this) {
+                User u = d.users.get(name);
+                if (u != null && u.pushSubs.removeIf(s -> s.endpoint.equals(gone.endpoint))) persist();
+            }
+        });
+    }
+
+    private static String clip(String t, int n) {
+        return t.length() <= n ? t : t.substring(0, n - 1) + "…";
     }
 
     private void settings(User me, JsonNode b, ObjectNode x) {
@@ -969,6 +1007,7 @@ public class Store {
         notify(them, me.name + " offered you a trade on clipup",
             me.name + " would like to swap their " + mi.item + " for your " + ti.item + ".\n\n"
                 + "Their message: \"" + o.msg + "\"\n\nSee the offer: " + base + "/#offers");
+        push(them, "New offer from " + me.name, me.name + " offers their " + mi.item + " for your " + ti.item + ".", "offer-" + o.id);
     }
 
     private void notify(User to, String subject, String text) {
@@ -1002,6 +1041,7 @@ public class Store {
                 notify(them, me.name + " accepted your clipup offer",
                     me.name + " accepted your offer: your " + o.fromItem.item + " for their " + o.toItem.item + ".\n\n"
                         + "Agree on a meetup in a busy public place: " + base + "/#offers");
+                push(them, me.name + " accepted your offer", "Your " + o.fromItem.item + " for their " + o.toItem.item + ". Now agree on a meetup.", "offer-" + o.id);
                 break;
             }
             case "decline":
@@ -1036,6 +1076,7 @@ public class Store {
                 m.at = System.currentTimeMillis();
                 o.meet = m;
                 o.chat.add(new ChatMsg(me.name, "I propose we meet at " + place + ", " + when + "."));
+                push(them, me.name + " suggested a meetup", place + ", " + when, "offer-" + o.id);
                 break;
             }
             case "confirmMeet":
@@ -1043,12 +1084,14 @@ public class Store {
                     "There is no meetup to confirm.");
                 o.meet.status = "confirmed";
                 o.chat.add(new ChatMsg(me.name, "Works for me. See you there."));
+                push(them, me.name + " confirmed the meetup", o.meet.place + ", " + o.meet.when, "offer-" + o.id);
                 break;
             case "message": {
                 need("accepted".equals(o.status) || "done".equals(o.status), "You can message once the trade is accepted.");
                 String t = str(b, "text", 300);
                 need(!t.isEmpty(), "Write a message first.");
                 o.chat.add(new ChatMsg(me.name, t));
+                push(them, me.name, clip(t, 120), "chat-" + o.id);
                 break;
             }
             case "complete":
@@ -1560,6 +1603,7 @@ public class Store {
         m.put("email", me.email);
         m.put("emailVerified", me.emailVerified);
         m.put("emailOffers", me.emailOffers);
+        m.put("pushKey", pusher.publicKey());
         m.put("google", !me.googleSub.isEmpty());
         m.put("hasPassword", !me.pwHash.isEmpty());
         m.put("onboarded", me.onboarded);

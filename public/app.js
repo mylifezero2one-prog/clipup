@@ -395,6 +395,7 @@ function delOffer(o){modal(s=>{s.appendChild(el("h2","","Remove this offer?"));
 const STATUS={pending:"waiting",accepted:"accepted",declined:"declined",withdrawn:"withdrawn",cancelled:"cancelled",closed:"closed",done:"completed"};
 function offers(m){
   m.appendChild(el("h2","","Offers"));
+  pushAsk(m);
   const list=(S.offers||[]);
   if(!list.length){const e=el("div","card empty");e.appendChild(el("p","mut","No offers yet. Browse Discover and offer a trade."));e.appendChild(btn("pill","Go to Discover",()=>goPage("discover")));m.appendChild(e);return}
   const open=list.filter(o=>o.status==="pending"||o.status==="accepted"),past=list.filter(o=>!(o.status==="pending"||o.status==="accepted"));
@@ -603,7 +604,8 @@ function settings(m){const me=ME();
     locForm(c,null);if(me.loc.label)c.appendChild(row(btn("pill g","Remove my location",()=>doA("location",{label:""},"Location removed"))))});
   sec("Notifications",c=>{const t=el("label");const cb=el("input");cb.type="checkbox";cb.checked=me.emailOffers;cb.onchange=()=>doA("settings",{emailOffers:cb.checked},cb.checked?"Offer emails on":"Offer emails off");
     t.append(cb,document.createTextNode(" Email me when I get an offer or one is accepted"));c.appendChild(t);
-    if(!me.emailVerified)c.appendChild(el("div","mut","Emails are sent once your email is confirmed."))});
+    if(!me.emailVerified)c.appendChild(el("div","mut","Emails are sent once your email is confirmed."));
+    if(me.pushKey){const pr=el("div","pushbox");c.appendChild(pr);paintPush(pr)}});
   sec("Verification",c=>{const id=me.id;
     if(id.verified){c.appendChild(el("p","","You're verified. The badge shows on your profile and listings."));return}
     c.appendChild(el("p","mut","Get the Verified badge by checking your ID card and a selfie. It costs $1.99 once and includes one free retry. Your ID photo isn't stored by clipup."));
@@ -620,7 +622,7 @@ function settings(m){const me=ME();
   sec("Security",c=>{c.appendChild(el("p","mut",(me.google?"Signed in with Google. ":"")+(me.hasPassword?"You have a password.":"No password set.")));
     c.appendChild(row(btn("pill g",me.hasPassword?"Change password":"Set a password",passwordModal)))});
   sec("Account",c=>{c.appendChild(row(btn("pill g","Log out",logout),btn("pill g danger","Delete account",deleteModal)))})}
-function logout(){api("/api/logout",{}).then(j=>{closeM();authMode="signin";page="discover";setState(j);toast("Logged out")}).catch(e=>toast(e.message))}
+function logout(){pushQuietOff().then(()=>api("/api/logout",{})).then(j=>{closeM();authMode="signin";page="discover";setState(j);toast("Logged out")}).catch(e=>toast(e.message))}
 function emailModal(){modal(s=>{s.appendChild(el("h2","","Change email"));
   const e=field("email","New email","New email",120);e.value=ME().email;const p=field("password","Your password","Your password");p.autocomplete="current-password";s.append(e,p);
   s.appendChild(row(btn("pill","Save",()=>doA("email",{email:e.value.trim(),password:p.value},"Saved. We sent a confirmation link to your new email.",closeM)),btn("pill g","Cancel",closeM)))})}
@@ -718,3 +720,27 @@ showInstall();
 handleHash();
 api("/api/state").then(j=>setState(j)).catch(e=>{S={signedIn:false};render();toast(navigator.onLine?e.message:"You're offline. Check your internet and try again.")});
 render();
+
+/* ---------- pop-up notifications (Web Push) ---------- */
+const pushOK=()=>"serviceWorker" in navigator&&"PushManager" in window&&"Notification" in window&&!!(S.me&&S.me.pushKey);
+async function pushState(){if(!pushOK())return null;try{const r=await navigator.serviceWorker.ready;return await r.pushManager.getSubscription()}catch(e){return null}}
+function b64u(t){const b=atob((t+"=".repeat((4-t.length%4)%4)).replace(/-/g,"+").replace(/_/g,"/"));return Uint8Array.from(b,c=>c.charCodeAt(0))}
+async function pushOn(){
+  if(!pushOK()){toast(isIOS()&&!isStandalone()?"On iPhone, add clipup to your Home Screen first, then turn this on there.":"This browser can't show notifications.");return}
+  let perm=Notification.permission;if(perm!=="granted")perm=await Notification.requestPermission();
+  if(perm!=="granted"){toast("Notifications are blocked. Allow them for clipup.org in your browser settings.");return}
+  try{const r=await navigator.serviceWorker.ready;let sub=await r.pushManager.getSubscription();
+    if(!sub)sub=await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(S.me.pushKey)});
+    const j=sub.toJSON();await doA("pushOn",{endpoint:j.endpoint,p256dh:j.keys.p256dh,auth:j.keys.auth},"Notifications are on for this device");render()}
+  catch(e){toast("Couldn't turn on notifications. Try again.")}}
+async function pushQuietOff(){const sub=await pushState();if(!sub)return;try{await api("/api/do/pushOff",{endpoint:sub.endpoint})}catch(e){}try{await sub.unsubscribe()}catch(e){}}
+async function pushOff(){await pushQuietOff();toast("Notifications are off for this device");render()}
+function paintPush(box){pushState().then(sub=>{box.textContent="";
+  if(sub){box.appendChild(el("p","mut","Pop-up notifications are on for this device."));box.appendChild(row(btn("pill g","Turn off on this device",pushOff)))}
+  else{box.appendChild(el("p","mut","Get a pop-up on this phone or computer when someone makes you an offer, accepts yours, or sends you a message."));box.appendChild(row(btn("pill","Turn on pop-up notifications",pushOn)))}})}
+/** A small card on Offers asking to turn on pop-ups, until the member turns them on or says not now. */
+function pushAsk(m){if(!pushOK()||Notification.permission==="denied")return;let no=false;try{no=localStorage.getItem("clipup_pushask")==="no"}catch(e){}if(no)return;
+  const c=el("div","card pushask");c.hidden=true;m.appendChild(c);
+  pushState().then(sub=>{if(sub)return;c.hidden=false;
+    c.appendChild(el("p","","Get a pop-up when someone makes you an offer or messages you."));
+    c.appendChild(row(btn("pill","Turn on",pushOn),btn("pill g","Not now",()=>{try{localStorage.setItem("clipup_pushask","no")}catch(e){}c.remove()})))})}

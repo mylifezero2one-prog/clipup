@@ -11,6 +11,8 @@ public class User {
     public String email = "";
     public boolean emailVerified;
     public boolean emailOffers = true;
+    /** Phones and computers where pop-up notifications are on. */
+    public List<PushSub> pushSubs = new ArrayList<>();
     public String pwHash = "";
     public String salt = "";
     /** Google account id when the member signs in with Google. */

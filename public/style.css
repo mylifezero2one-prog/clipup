@@ -293,3 +293,7 @@ img{max-width:100%}
 .socfield span{font-weight:600;font-size:.9rem}
 .socfield input{width:100%;min-width:0}
 .socfield span{align-self:center;padding:0}
+
+/* pop-up notification prompts */
+.pushask p{margin-top:0}
+.pushbox{margin-top:14px;padding-top:12px;border-top:1px solid var(--line,rgba(0,0,0,.08))}

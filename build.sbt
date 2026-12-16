@@ -13,7 +13,10 @@ libraryDependencies ++= Seq(
   "com.h2database" % "h2" % "2.3.232",
   "org.postgresql" % "postgresql" % "42.7.4",
   // Checks "Continue with Google" sign-ins
-  "com.google.api-client" % "google-api-client" % "2.7.0"
+  "com.google.api-client" % "google-api-client" % "2.7.0",
+  // Phone and computer pop-up notifications (Web Push), from github.com/web-push-libs/webpush-java
+  "nl.martijndwars" % "web-push" % "5.1.2",
+  "org.bouncycastle" % "bcprov-jdk18on" % "1.79"
 )
 
 javacOptions ++= Seq("-encoding", "UTF-8", "-Xlint:unchecked")
