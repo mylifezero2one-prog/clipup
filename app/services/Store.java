@@ -1708,6 +1708,7 @@ public class Store {
     /** Temporary, test mode only: a checkout link tied to no member, so paying it gives nobody anything. */
     public String tryCheckout(String kind) throws java.io.IOException {
         if (safepay == null || !safepay.hasKeys() || !safepay.sandbox()) return null;
+        if (kind.equals("plan")) return safepay.planText(safepayPlan("pro_month"));
         return safepay.tryUrl(kind, safepayPlan("pro_month"), mailer.baseUrl(""));
     }
 

@@ -224,6 +224,7 @@ public class ApiController extends Controller {
     public Result tryCheckout(String kind) {
         try {
             String url = store.tryCheckout(kind);
+            if (kind.equals("plan")) return url == null ? notFound() : ok(url);
             return url == null ? notFound() : redirect(url).withHeader("Referrer-Policy", "no-referrer");
         } catch (Exception e) {
             return status(502, e.getMessage());
