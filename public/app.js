@@ -568,13 +568,13 @@ function myChain(m){
     ic.append(tx,btn("pill g","Invite",inviteModal));m.appendChild(ic)}
   // Add a new item
   const acc=el("div","card");acc.appendChild(el("h2","","Add a new item to trade"));
-  const room=pl.active<pl.limit;
-  acc.appendChild(el("p","mut",planName(pl.name)+" plan · "+pl.active+" of "+pl.limit+(pl.limit===1?" item":" items")+" in use"));
+  const room=pl.active<pl.limit,oneItem="You can trade "+pl.limit+(pl.limit===1?" item":" items")+" at a time. Keep or delete one to add another.";
+  acc.appendChild(el("p","mut",(paidOn()?planName(pl.name)+" plan · ":"")+pl.active+" of "+pl.limit+(pl.limit===1?" item":" items")+" in use"));
   const ac=itemForm("start",null);ac.hidden=true;
-  const addB=btn("pill"+(room?"":" disabled"),"Add a new item",()=>{if(!room){toast(pl.limit===1?"You can trade 1 item at a time on Free. Keep or delete your item, or upgrade to Pro for 3.":"You've reached your plan's limit. Keep or delete an item"+(pl.name!=="max"?", or upgrade":"")+".");return}ac.hidden=!ac.hidden});
+  const addB=btn("pill"+(room?"":" disabled"),"Add a new item",()=>{if(!room){toast(!paidOn()?oneItem:pl.limit===1?"You can trade 1 item at a time on Free. Keep or delete your item, or upgrade to Pro for 3.":"You've reached your plan's limit. Keep or delete an item"+(pl.name!=="max"?", or upgrade":"")+".");return}ac.hidden=!ac.hidden});
   addB.setAttribute("aria-disabled",String(!room));acc.appendChild(addB);
-  if(!room){acc.appendChild(el("p","mut",pl.limit===1?"You can trade 1 item at a time on Free. Keep or delete your item, or upgrade to Pro for 3.":"You're using all "+pl.limit+" spaces on "+planName(pl.name)+". Keep or delete an item to add another."));
-    if(pl.name!=="max")acc.appendChild(btn("lnk","See plans →",()=>goPage("plans")))}
+  if(!room){acc.appendChild(el("p","mut",!paidOn()?oneItem:pl.limit===1?"You can trade 1 item at a time on Free. Keep or delete your item, or upgrade to Pro for 3.":"You're using all "+pl.limit+" spaces on "+planName(pl.name)+". Keep or delete an item to add another."));
+    if(paidOn()&&pl.name!=="max")acc.appendChild(btn("lnk","See plans →",()=>goPage("plans")))}
   acc.appendChild(ac);m.appendChild(acc);
   if(!me.chains.length){const e=el("div","card empty");e.appendChild(el("b","","No items yet"));e.appendChild(el("p","mut","Add your first item above to start a trade-up chain."));m.appendChild(e);return}
   me.chains.forEach(c=>m.appendChild(chainCard(c,me)));
@@ -606,7 +606,7 @@ function settings(m){const me=ME();
     t.append(cb,document.createTextNode(" Email me when I get an offer or one is accepted"));c.appendChild(t);
     if(!me.emailVerified)c.appendChild(el("div","mut","Emails are sent once your email is confirmed."));
     if(me.pushKey){const pr=el("div","pushbox");c.appendChild(pr);paintPush(pr)}});
-  sec("Verification",c=>{const id=me.id;
+  if(paidOn()||me.id.verified)sec("Verification",c=>{const id=me.id;
     if(id.verified){c.appendChild(el("p","","You're verified. The badge shows on your profile and listings."));return}
     c.appendChild(el("p","mut","Get the Verified badge by checking your ID card and a selfie. It costs $1.99 once and includes one free retry. Your ID photo isn't stored by clipup."));
     if(id.status==="In Progress"||id.status==="In Review")c.appendChild(el("p","dsc","Your ID check is "+(id.status==="In Review"?"being reviewed":"in progress")+"."));
@@ -615,7 +615,7 @@ function settings(m){const me=ME();
     if(id.credits>0)c.appendChild(row(btn("pill ok","Start ID check",()=>api("/api/id/start",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message))),
       (id.status==="In Progress"||id.status==="In Review")?btn("pill g","Check my status",()=>api("/api/id/refresh",{}).then(j=>{setState(j);toast(j.me.id.verified?"You're verified.":"Status: "+(j.me.id.status||"waiting"))}).catch(e=>toast(e.message))):null));
     else{c.appendChild(row(btn("pill","Get verified ($1.99)",()=>checkout("idcheck"))));c.appendChild(agree("By paying, you agree to the ",[["Terms","/terms"],["Refund Policy","/refunds"]]))}});
-  sec("Plan",c=>{const pl=me.plan;
+  if(paidOn()||me.plan.name!=="free")sec("Plan",c=>{const pl=me.plan;
     c.appendChild(el("p","",planName(pl.name)+" plan"+(pl.name!=="free"?" · "+(pl.interval==="year"?"yearly":"monthly")+" · "+(pl.cancelling?"ends ":"renews ")+new Date(pl.until-86400000).toLocaleDateString():"")));
     c.appendChild(el("p","mut",pl.active+" of "+pl.limit+(pl.limit===1?" item":" items")+" in use"));
     c.appendChild(row(btn("pill",pl.name==="free"?"See Pro and Max":"See plans",()=>goPage("plans")),pl.manage?btn("pill g","Manage or cancel plan",()=>api("/api/plan/manage",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message))):pl.cancel?btn("pill g","Cancel plan",cancelPlanModal):null))});
@@ -632,7 +632,7 @@ function passwordModal(){const has=ME().hasPassword;modal(s=>{s.appendChild(el("
   s.appendChild(el("p","mut","Other devices where you're signed in will be signed out."));
   s.appendChild(row(btn("pill","Save",()=>{if(n.value.length<MIN_PW){toast("Use at least "+MIN_PW+" characters");return}doA("password",{password:p.value,newPassword:n.value},"Password saved",closeM)}),btn("pill g","Cancel",closeM)))})}
 function deleteModal(){const has=ME().hasPassword;modal(s=>{s.appendChild(el("h2","","Delete your account?"));
-  s.appendChild(el("p","mut","This removes your profile, chains and listings for good. Open offers are closed. Past trades still show your name to the people you traded with. If you have a paid plan, cancel it first under Plan. This can't be undone."));
+  s.appendChild(el("p","mut","This removes your profile, chains and listings for good. Open offers are closed. Past trades still show your name to the people you traded with. "+(ME().plan.name!=="free"?"If you have a paid plan, cancel it first under Plan. ":"")+"This can't be undone."));
   const p=field(has?"password":"text",has?"Type your password to confirm":"Type DELETE to confirm","Confirm");s.appendChild(p);
   s.appendChild(row(btn("pill danger-solid","Delete my account",()=>doA("deleteAccount",has?{password:p.value}:{confirm:p.value.trim()},"Your account was deleted.",closeM)),btn("pill g","Cancel",closeM)))})}
 function confirmModal(title,text,yes,fn){modal(s=>{s.appendChild(el("h2","",title));s.appendChild(el("p","mut",text));s.appendChild(row(btn("pill",yes,fn),btn("pill g","Cancel",closeM)))})}
@@ -645,6 +645,8 @@ function paddle(){const cfg=S.services&&S.services.paddle;if(!cfg)return Promise
     Paddle.Initialize({token:cfg.token,eventCallback:e=>{if(e&&e.name==="checkout.completed"){toast("Payment received. Updating your account…");let n=0;const t=setInterval(()=>{poll();if(++n>10)clearInterval(t)},2000)}}})});
   return paddleReady}
 /** Payments are open to this member, through Safepay or Paddle. */
+/** Paid features shown at all? Off while clipup is free (PAID_FEATURES). */
+function paidOn(){return !!(S.services&&S.services.paid)}
 function payOn(){return !!(S.services&&(S.services.safepay||S.services.paddle))}
 function safepayGo(product){toast("Opening the payment page…");api("/api/pay/start",{product:product}).then(j=>{location.href=j.url}).catch(e=>toast(e.message))}
 function cancelPlanModal(){const pl=ME().plan;confirmModal("Cancel your plan?","It won't renew. You keep "+planName(pl.name)+" until "+new Date(pl.until-86400000).toLocaleDateString()+".","Cancel my plan",
@@ -667,6 +669,7 @@ function checkout(product){if(S.services&&S.services.safepay){safepayGo(product)
   const cfg=S.services&&S.services.paddle;if(!cfg){toast("Payments are coming soon.");return}
   paddle().then(()=>Paddle.Checkout.open({items:[{priceId:cfg.prices[product],quantity:1}],customer:{email:ME().email},customData:{user:ME().name}})).catch(e=>toast(e.message||"Checkout couldn't open. Try again."))}
 function plans(m){const me=ME(),cur=me.plan.name;
+  if(!paidOn()){m.appendChild(el("h2","","clipup is free"));m.appendChild(el("p","mut","There is nothing to buy. List an item and start trading."));m.appendChild(row(btn("pill","Go to My chain",()=>goPage("chain"))));return}
   m.appendChild(el("h2","","Plans"));m.appendChild(el("p","mut","Trade more items at once, see who views them, and more."));
   const tg=el("div","seg");const mo=btn(planYearly?"":"on","Monthly",()=>{planYearly=false;render()}),yr=btn(planYearly?"on":"","Yearly · 2 months free",()=>{planYearly=true;render()});tg.append(mo,yr);m.appendChild(tg);
   const grid=el("div","plans");
@@ -693,7 +696,7 @@ function plans(m){const me=ME(),cur=me.plan.name;
 function closeMenu(){$("menu").hidden=true}
 function openMenu(){const mn=$("menu");mn.textContent="";
   const it=(t,f)=>{const b=btn("mi",t,()=>{closeMenu();f()});mn.appendChild(b)};
-  it("Profile",()=>profileModal("you"));it("Settings",()=>goPage("settings"));it("Plans",()=>goPage("plans"));it("Invite friends",inviteModal);if(canInstall())it("Install app",installApp);it("Log out",logout);
+  it("Profile",()=>profileModal("you"));it("Settings",()=>goPage("settings"));if(paidOn())it("Plans",()=>goPage("plans"));it("Invite friends",inviteModal);if(canInstall())it("Install app",installApp);it("Log out",logout);
   mn.hidden=false}
 document.addEventListener("click",e=>{if(!$("menu").hidden&&!$("menu").contains(e.target)&&!$("meBtn").contains(e.target))closeMenu()});
 function updateBadge(){

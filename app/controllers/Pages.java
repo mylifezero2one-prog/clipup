@@ -24,10 +24,13 @@ public class Pages extends Controller {
     private final Map<String, String> fill;
     private final Map<String, String> cache = new ConcurrentHashMap<>();
     private final Store store;
+    /** Paid features open? Then the versions in conf/legal/paid/ are shown. */
+    private final boolean paid;
 
     @Inject
     public Pages(Config config, Store store) {
         this.store = store;
+        paid = config.hasPath("clipup.paid") && config.getBoolean("clipup.paid");
         String email = get(config, "clipup.legal.email");
         if (email.isEmpty()) email = get(config, "clipup.ownerEmail");
         fill = Map.of(
@@ -99,16 +102,17 @@ public class Pages extends Controller {
 
     private String build(String name) {
         if (!TITLES.containsKey(name)) return "";
-        String body = read("legal/" + name + ".html");
+        String body = paid ? read("legal/paid/" + name + ".html") : "";
+        if (body.isEmpty()) body = read("legal/" + name + ".html");
         if (body.isEmpty()) return "";
-        return render(name, body, fill);
+        return render(name, body, fill, paid);
     }
 
     /** Puts the page text into the site's frame and fills in {{name}}, {{email}} and so on. */
-    public static String render(String name, String body, Map<String, String> fill) {
+    public static String render(String name, String body, Map<String, String> fill, boolean paid) {
         for (Map.Entry<String, String> e : fill.entrySet()) body = body.replace("{{" + e.getKey() + "}}", esc(e.getValue()));
         StringBuilder nav = new StringBuilder();
-        for (String k : new String[] {"pricing", "terms", "privacy", "refunds", "contact"})
+        for (String k : paid ? new String[] {"pricing", "terms", "privacy", "refunds", "contact"} : new String[] {"terms", "privacy", "contact"})
             nav.append("<a href=\"/").append(k).append("\"").append(k.equals(name) ? " class=\"on\"" : "").append(">")
                .append(TITLES.get(k).replace(" of Service", "").replace(" Policy", "").replace(" us", "")).append("</a>");
         return "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"

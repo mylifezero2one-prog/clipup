@@ -98,6 +98,8 @@ public class Store {
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "clipup-timer"));
     /** The site's address for links in emails, set for each request. */
     private String base = "";
+    /** Off: clipup is free and nothing paid is shown (PAID_FEATURES). */
+    private final boolean paid;
 
     @Inject
     public Store(Config config, JdbcDocStore db, Mailer mailer, AiJudge judge, Paddle paddle, GoogleAuth google, Didit didit, Pusher pusher, Safepay safepay) {
@@ -120,6 +122,7 @@ public class Store {
         this.judge = judge;
         this.paddle = paddle;
         this.services = services;
+        this.paid = config.hasPath("clipup.paid") && config.getBoolean("clipup.paid");
         load();
     }
 
@@ -832,7 +835,7 @@ public class Store {
         int limit = limit(me);
         if (me.activeChains() >= limit) {
             throw new ApiException(limit == 1
-                ? "You can trade 1 item at a time on the Free plan. Keep or delete your item, or upgrade to Pro for 3."
+                ? "You can trade 1 item at a time. Keep or delete your item to add another." + (paid ? " Or upgrade to Pro for 3." : "")
                 : "You've reached your plan's limit of " + limit + " items. Keep or delete one to add another.");
         }
         long live = me.chains.stream().filter(c -> c.active() && c.listed).count();
@@ -926,7 +929,7 @@ public class Store {
         if (c.listed) return;
         long live = me.chains.stream().filter(z -> z.active() && z.listed).count();
         if (live >= limit(me)) {
-            throw new ApiException("Your plan lets you list " + limit(me) + " at a time. Pause another item first, or upgrade.");
+            throw new ApiException("You can list " + limit(me) + " at a time. Pause another item first" + (paid ? ", or upgrade." : "."));
         }
         c.listed = true;
     }
@@ -1961,6 +1964,7 @@ public class Store {
 
         ObjectNode sv = v.putObject("services");
         sv.put("google", services.googleClientId());
+        sv.put("paid", paid);
         boolean sp = safepayFor(me);
         sv.put("ids", services.ids() || (sp && services.didit()));
         if (sp) sv.putObject("safepay").put("test", safepay.sandbox());

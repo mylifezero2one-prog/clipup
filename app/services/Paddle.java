@@ -52,6 +52,7 @@ public class Paddle {
     }
 
     private static String get(Config c, String key) {
+        if (!c.hasPath("clipup.paid") || !c.getBoolean("clipup.paid")) return ""; // clipup is free: act as if there were no keys
         return c.hasPath(key) ? c.getString(key).trim() : "";
     }
 
