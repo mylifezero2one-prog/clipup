@@ -682,6 +682,8 @@ public class Store {
     }
 
     private void deleteAccount(User me, JsonNode b, ObjectNode x) {
+        // Otherwise the plan would keep charging someone who can no longer sign in to stop it.
+        if (!me.safepaySubscription.isEmpty()) throw new ApiException("Your plan is still renewing. Cancel it first in Settings, under Plan. Then you can delete your account.");
         if (!me.pwHash.isEmpty()) checkPassword(me, b);
         else if (!"DELETE".equals(str(b, "confirm", 10))) throw new ApiException("Type DELETE to confirm.");
         closeOffersOf(me, null);

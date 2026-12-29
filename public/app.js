@@ -632,7 +632,7 @@ function passwordModal(){const has=ME().hasPassword;modal(s=>{s.appendChild(el("
   s.appendChild(el("p","mut","Other devices where you're signed in will be signed out."));
   s.appendChild(row(btn("pill","Save",()=>{if(n.value.length<MIN_PW){toast("Use at least "+MIN_PW+" characters");return}doA("password",{password:p.value,newPassword:n.value},"Password saved",closeM)}),btn("pill g","Cancel",closeM)))})}
 function deleteModal(){const has=ME().hasPassword;modal(s=>{s.appendChild(el("h2","","Delete your account?"));
-  s.appendChild(el("p","mut","This removes your profile, chains and listings for good. Open offers are closed. Past trades still show your name to the people you traded with. A paid plan is not cancelled by this: cancel it first under Plan. This can't be undone."));
+  s.appendChild(el("p","mut","This removes your profile, chains and listings for good. Open offers are closed. Past trades still show your name to the people you traded with. If you have a paid plan, cancel it first under Plan. This can't be undone."));
   const p=field(has?"password":"text",has?"Type your password to confirm":"Type DELETE to confirm","Confirm");s.appendChild(p);
   s.appendChild(row(btn("pill danger-solid","Delete my account",()=>doA("deleteAccount",has?{password:p.value}:{confirm:p.value.trim()},"Your account was deleted.",closeM)),btn("pill g","Cancel",closeM)))})}
 function confirmModal(title,text,yes,fn){modal(s=>{s.appendChild(el("h2","",title));s.appendChild(el("p","mut",text));s.appendChild(row(btn("pill",yes,fn),btn("pill g","Cancel",closeM)))})}
