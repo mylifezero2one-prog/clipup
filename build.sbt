@@ -1,5 +1,12 @@
 name := "clipup"
-version := "1.0"
+// The version changes whenever a file in public/ changes. Browsers compare a tag made from the file's address, which
+// includes this version; with a fixed version they were told "not modified" and kept showing the old page after updates.
+version := {
+  val files = (baseDirectory.value / "public" ** "*").get.filter(_.isFile).sortBy(_.getPath)
+  val md = java.security.MessageDigest.getInstance("SHA-256")
+  files.foreach(f => md.update(IO.readBytes(f)))
+  "1.0-" + md.digest.take(6).map("%02x".format(_)).mkString
+}
 
 lazy val root = (project in file(".")).enablePlugins(PlayJava)
 
