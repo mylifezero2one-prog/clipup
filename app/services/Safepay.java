@@ -116,7 +116,7 @@ public class Safepay {
 
     /** The page where a member subscribes to a plan. */
     public String planUrl(String planId, String reference, String baseUrl) throws IOException {
-        return pages + "/checkout/auth/login?plan_id=" + enc(planId) + "&auth_token=" + enc(token()) + "&env=" + env
+        return pages + "/checkout/subscribe?plan_id=" + enc(planId) + "&auth_token=" + enc(token()) + "&env=" + env
             + "&reference=" + enc(reference) + "&redirect_url=" + enc(baseUrl + "/?paid=1") + "&cancel_url=" + enc(baseUrl + "/?paid=0");
     }
 
