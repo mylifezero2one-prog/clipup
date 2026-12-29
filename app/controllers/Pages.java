@@ -20,7 +20,7 @@ public class Pages extends Controller {
     public static final Map<String, String> TITLES = Map.of(
             "terms", "Terms of Service", "privacy", "Privacy Policy", "refunds", "Refund Policy",
             "contact", "Contact us", "pricing", "Pricing");
-    static final String UPDATED = "11 December 2026";
+    static final String UPDATED = "29 December 2026";
     private final Map<String, String> fill;
     private final Map<String, String> cache = new ConcurrentHashMap<>();
     private final Store store;

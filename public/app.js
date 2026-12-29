@@ -685,7 +685,7 @@ function plans(m){const me=ME(),cur=me.plan.name;
   card("pro","Pro",planYearly?PRICES.pro_year:PRICES.pro_month,["3 items at once","Item stats: views and offers","Pro badge on your profile"]);
   card("max","Max",planYearly?PRICES.max_year:PRICES.max_month,["No ads","5 items at once","1 free boost every month","Item stats: views and offers","Max badge on your profile"],true);
   m.appendChild(grid);
-  m.appendChild(el("p","mut small","Plans renew automatically until you cancel. Cancel any time in Settings; your plan stays until the paid period ends. Every payment has a 30-day money-back guarantee. Free and Pro show ads."+(S.services&&S.services.safepay?" Payments are handled by Safepay."+(S.services.safepay.test?" Test mode: only you can see this, and no real money moves.":""):" Our order process is conducted by our online reseller Paddle.com, the Merchant of Record for all our orders.")));
+  m.appendChild(el("p","mut small","Plans renew automatically until you cancel. Cancel any time in Settings; your plan stays until the paid period ends. Every payment has a 30-day money-back guarantee. Free and Pro show ads."+(S.services&&S.services.safepay?" Payments are handled by Safepay."+(S.services.safepay.test?" Test mode: only you can see this, and no real money moves.":""):"")));
   m.appendChild(agree("By paying, you agree to the ",[["Terms","/terms"],["Refund Policy","/refunds"]]));
   if(!payOn())m.appendChild(el("p","dsc","Payments are coming soon."))}
 
