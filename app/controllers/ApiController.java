@@ -220,6 +220,16 @@ public class ApiController extends Controller {
         });
     }
 
+    /** Temporary, test mode only: opens Safepay's test checkout without an account. */
+    public Result tryCheckout(String kind) {
+        try {
+            String url = store.tryCheckout(kind);
+            return url == null ? notFound() : redirect(url).withHeader("Referrer-Policy", "no-referrer");
+        } catch (Exception e) {
+            return status(502, e.getMessage());
+        }
+    }
+
     /** Stops a Safepay plan renewing. */
     public Result cancelPlan(Http.Request request) {
         return handle(() -> {

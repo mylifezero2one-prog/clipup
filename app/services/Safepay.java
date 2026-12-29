@@ -120,6 +120,16 @@ public class Safepay {
             + "&reference=" + enc(reference) + "&redirect_url=" + enc(baseUrl + "/?paid=1") + "&cancel_url=" + enc(baseUrl + "/?paid=0");
     }
 
+    /** Temporary, test mode only: other ways to open the plan checkout, to find the one Safepay accepts. */
+    public String tryUrl(String kind, String planId, String baseUrl) throws IOException {
+        String ref = "test_" + System.currentTimeMillis();
+        if (kind.equals("once")) return oneTime("idcheck", ref, baseUrl).url();
+        String u = planUrl(planId, ref, baseUrl);
+        if (kind.equals("login")) return u.replace("/checkout/subscribe?", "/checkout/auth/login?");
+        if (kind.equals("embedded")) return u.replace("/checkout/subscribe?", "/embedded/?") + "&environment=" + env + "&source=hosted&tbt=" + enc(token());
+        return u;
+    }
+
     /** Starts a one-time payment. */
     public Checkout oneTime(String product, String reference, String baseUrl) throws IOException {
         ObjectNode b = om.createObjectNode();
@@ -160,7 +170,7 @@ public class Safepay {
     }
 
     public JsonNode subscription(String id) throws IOException {
-        JsonNode d = call("GET", "/client/subscriptions/v1/" + enc(id), null);
+        JsonNode d = call("GET", "/client/subscriptions/v1/" + enc(id) + "/", null);
         return d.path("subscription").isObject() ? d.path("subscription") : d;
     }
 
@@ -210,35 +220,6 @@ public class Safepay {
             return om.readTree(text).path("data");
         } catch (IOException e) {
             throw new IOException("Safepay's answer to " + path + " wasn't JSON");
-        }
-    }
-
-    /** Test mode only: logs what Safepay says when the plan checkout's own lookups are made. Never logs a key or token. */
-    public void diagnose(String planId) {
-        try {
-            log.info("Safepay check, plan with our key: {}", call("GET", "/client/plans/v1/" + enc(planId), null));
-        } catch (IOException e) {
-            log.info("Safepay check, plan with our key failed: {}", e.getMessage());
-        }
-        try {
-            String t = token();
-            String[] parts = t.split("\\.");
-            log.info("Safepay check, pass: {} parts, {} characters", parts.length, t.length());
-            if (parts.length == 3) {
-                JsonNode claims = om.readTree(java.util.Base64.getUrlDecoder().decode(parts[1]));
-                java.util.List<String> names = new ArrayList<>();
-                claims.fieldNames().forEachRemaining(names::add);
-                log.info("Safepay check, pass holds: {}", names);
-            }
-            for (String path : List.of("/client/plans/v1/" + enc(planId), "/client/plans/v1/" + enc(planId) + "/", "/user/v2/", "/user/meta/v2/country")) {
-                HttpRequest req = HttpRequest.newBuilder(URI.create(api + path)).timeout(Duration.ofSeconds(25))
-                    .header("Authorization", "Bearer " + t).header("Accept", "application/json").GET().build();
-                HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
-                String b = r.body().replace(t, "(pass)");
-                log.info("Safepay check, {} with the pass: {} {}", path, r.statusCode(), b.length() > 300 ? b.substring(0, 300) : b);
-            }
-        } catch (Exception e) {
-            log.info("Safepay check, pass failed: {}", e.getMessage());
         }
     }
 
