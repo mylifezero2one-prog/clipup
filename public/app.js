@@ -650,7 +650,11 @@ function safepayGo(product){toast("Opening the payment page…");api("/api/pay/s
 function cancelPlanModal(){const pl=ME().plan;confirmModal("Cancel your plan?","It won't renew. You keep "+planName(pl.name)+" until "+new Date(pl.until-86400000).toLocaleDateString()+".","Cancel my plan",
   ()=>api("/api/plan/cancel",{}).then(j=>{closeM();setState(j);toast("Your plan won't renew.")}).catch(e=>toast(e.message)))}
 /** Back from Safepay's page (/?paid=1 or /?paid=0). The payment itself is confirmed by Safepay to the server. */
-function paidReturn(){const p=new URLSearchParams(location.search).get("paid");if(p===null)return;history.replaceState(null,"",location.pathname);page="settings";
+/** On opening clipup: if a payment was started but never confirmed (say the page was closed early), ask once. */
+function catchUp(){if(!S.me||!S.me.plan.waiting||!payOn())return;const sum=m=>m.plan.name+m.plan.interval+m.plan.until+"/"+m.id.credits,was=sum(S.me);
+  api("/api/pay/check",{}).then(j=>{if(!j.signedIn)return;const got=sum(j.me)!==was;setState(j);if(got)toast("Payment confirmed. Thank you!")}).catch(()=>{})}
+let paidBack=false;
+function paidReturn(){const p=new URLSearchParams(location.search).get("paid");if(p===null)return;paidBack=true;history.replaceState(null,"",location.pathname);page="settings";
   if(p!=="1"){toast("Payment cancelled. You weren't charged.");return}
   toast("Thanks. Checking your payment…");
   let n=0,before=null;const sum=m=>m.plan.name+m.plan.interval+m.plan.until+"/"+m.id.credits;
@@ -737,7 +741,7 @@ if($("lpApp"))$("lpApp").onclick=installApp;
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
 showInstall();
 handleHash();paidReturn();
-api("/api/state").then(j=>setState(j)).catch(e=>{S={signedIn:false};render();toast(navigator.onLine?e.message:"You're offline. Check your internet and try again.")});
+api("/api/state").then(j=>{setState(j);if(!paidBack)catchUp()}).catch(e=>{S={signedIn:false};render();toast(navigator.onLine?e.message:"You're offline. Check your internet and try again.")});
 render();
 
 /* ---------- pop-up notifications (Web Push) ---------- */

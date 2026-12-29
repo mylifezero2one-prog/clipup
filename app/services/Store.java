@@ -1927,6 +1927,7 @@ public class Store {
         pl.put("bonus", me.bonusBoosts);
         pl.put("manage", !me.paddleSubscription.isEmpty());
         pl.put("cancel", !me.safepaySubscription.isEmpty());
+        pl.put("waiting", !me.payRefs.isEmpty());
         ObjectNode id = m.putObject("id");
         id.put("verified", me.idVerified);
         id.put("credits", me.idCredits);

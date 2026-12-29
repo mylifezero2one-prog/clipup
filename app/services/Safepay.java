@@ -143,7 +143,11 @@ public class Safepay {
     /** Whether a one-time payment went through. */
     public boolean paid(String tracker) throws IOException {
         JsonNode d = call("GET", "/reporter/api/v1/payments/" + enc(tracker), null);
-        return "TRACKER_ENDED".equals(d.path("tracker").path("state").asText(d.path("state").asText("")));
+        String state = d.path("tracker").path("state").asText(d.path("state").asText(""));
+        List<String> fields = new ArrayList<>();
+        d.fieldNames().forEachRemaining(fields::add);
+        log.info("Safepay: payment {} is {}", tracker, state.isEmpty() ? "in an unknown state, answer holds " + fields : state);
+        return "TRACKER_ENDED".equals(state);
     }
 
     /** The newest subscriptions at Safepay. */
