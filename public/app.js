@@ -534,13 +534,14 @@ function chainCard(c,me){
   card.appendChild(el("div","mut loc",me.loc.label?"Shared from "+me.loc.label:"No location set"));
   if(c.active){
     const r=el("div","row");r.style.marginTop="10px";
-    r.append(btn("pill g","Edit photos & details",()=>editModal(c)),btn("pill g","I swapped this outside clipup",()=>outsideModal(c)));
+    if(c.tradeWith)card.appendChild(el("p","dsc","In a trade with "+c.tradeWith+". Finish or cancel it before you pause, delete or replace this item."));
+    r.append(btn("pill g","Edit photos & details",()=>editModal(c)));if(c.tradeWith)r.appendChild(btn("pill","Go to the trade",()=>goPage("offers")));else r.appendChild(btn("pill g","I swapped this outside clipup",()=>outsideModal(c)));
     if(c.listed&&!c.hidden)r.appendChild(btn("pill g","Share",()=>shareItem(me.name,c.id,cu.item)));
     if((me.plan.name==="max"||me.plan.boosts)&&c.listed&&!c.hidden&&!c.boosted)r.appendChild(btn("pill boostbtn",me.plan.boosts?"Boost ("+me.plan.boosts+" left)":"Boost used this month",()=>{if(!me.plan.boosts){toast("Your next free boost arrives next month.");return}confirmModal("Boost "+cu.item+"?","It shows first on Discover for 24 hours.","Boost",()=>doA("boost",{chain:c.id},"Boosted for 24 hours",closeM))}));
     card.appendChild(r);
     const wr=el("div","row");wr.style.marginTop="10px";const wi=el("input","f");wi.placeholder="What are you looking for?";wi.value=c.want;wi.maxLength=60;wi.setAttribute("aria-label","Looking for");
     wi.onchange=()=>{const v=wi.value.trim();const bn=banned(v);if(bn){toast(bn);wi.value=c.want;return}doA("want",{chain:c.id,want:v},"Updated")};wr.appendChild(wi);card.appendChild(wr);
-    if(!c.hidden)card.appendChild(row(btn(c.listed?"pill g":"pill ok",c.listed?"Pause trading":"Resume trading",()=>pauseModal(c)),btn("pill g","Delete my listing",()=>delListing(c))));
+    if(c.tradeWith);else if(!c.hidden)card.appendChild(row(btn(c.listed?"pill g":"pill ok",c.listed?"Pause trading":"Resume trading",()=>pauseModal(c)),btn("pill g","Delete my listing",()=>delListing(c))));
     else card.appendChild(row(btn("pill g","Delete my listing",()=>delListing(c))))}
   // the chain's history
   const dt=document.createElement("details");dt.className="hist";dt.open=c.items.length<=4;const sm=document.createElement("summary");sm.textContent="The chain ("+c.items.length+(c.items.length===1?" item)":" items)");dt.appendChild(sm);
@@ -548,7 +549,7 @@ function chainCard(c,me){
     dd.appendChild(el("div","mut",k===0?"Starting item":(x.who?"Traded with "+x.who:"Swap "+k)));
     if(safeUrl(x.link)){const a=el("a","","▶ Watch this trade");a.href=x.link;a.target="_blank";a.rel="noopener noreferrer";dd.appendChild(a)}
     if(c.done===k)dd.appendChild(el("span","tag","Kept ✓"));
-    else if(k===c.items.length-1&&c.active&&!c.hidden){const kb=btn("pill g","Keep this item",()=>keepModal(c));kb.style.cssText="padding:5px 12px;font-size:.8rem;margin-top:6px";dd.appendChild(kb)}
+    else if(k===c.items.length-1&&c.active&&!c.hidden&&!c.tradeWith){const kb=btn("pill g","Keep this item",()=>keepModal(c));kb.style.cssText="padding:5px 12px;font-size:.8rem;margin-top:6px";dd.appendChild(kb)}
     s.appendChild(dd);dt.appendChild(s)});
   card.appendChild(dt);
   // share

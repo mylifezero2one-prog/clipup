@@ -857,6 +857,7 @@ public class Store {
     private void outsideSwap(User me, JsonNode b, ObjectNode x) {
         Chain c = chainOf(me, b);
         if (!c.active()) throw new ApiException("That chain is finished. Add a new item instead.");
+        notInTrade(me, c);
         Item it = readItem(b, "", true);
         closeOffersOfChain(me, c, "closed");
         c.items.add(it);
@@ -917,6 +918,7 @@ public class Store {
     }
 
     private void pause(User me, Chain c) {
+        notInTrade(me, c);
         c.listed = false;
         closeOffersOfChain(me, c, null);
     }
@@ -937,6 +939,7 @@ public class Store {
         if (c.done != null || k != c.items.size() - 1 || k < 0) {
             throw new ApiException("You can only keep the latest item in a chain.");
         }
+        notInTrade(me, c);
         c.done = k;
         c.listed = false;
         closeOffersOfChain(me, c, null);
@@ -944,6 +947,7 @@ public class Store {
 
     private void deleteListing(User me, Chain c) {
         if (!c.active()) throw new ApiException("That chain is already finished.");
+        notInTrade(me, c);
         closeOffersOfChain(me, c, null);
         if (c.items.size() > 1) {
             c.items.remove(c.items.size() - 1);
@@ -964,6 +968,21 @@ public class Store {
             Chain c = u == null ? null : u.chain(parts[1]);
             if (c != null && c.viewers.size() < 5000) c.viewers.add(me.name);
         }
+    }
+
+    /** The agreed trade this item is in now (accepted, not finished or cancelled yet), or null. */
+    private Offer openTrade(String user, String chain) {
+        for (Offer o : d.offers) {
+            if (!"accepted".equals(o.status)) continue;
+            if ((o.from.equals(user) && o.fromChain.equals(chain)) || (o.to.equals(user) && o.toChain.equals(chain))) return o;
+        }
+        return null;
+    }
+
+    /** An item in an agreed trade stays put until the trade is finished or cancelled, so its space can't be freed for another item. */
+    private void notInTrade(User me, Chain c) {
+        Offer o = openTrade(me.name, c.id);
+        if (o != null) throw new ApiException("This item is in a trade with " + o.other(me.name) + ". Finish or cancel that trade in Offers first.");
     }
 
     /** Closes open offers on one chain. status null means declined/withdrawn depending on side. */
@@ -998,6 +1017,7 @@ public class Store {
         }
         if (mine == null) throw new ApiException(me.chains.isEmpty() ? "Add an item first." : "Pick which of your items to offer.");
         if (!mine.live()) throw new ApiException("That item of yours isn't listed. Resume trading on My chain first.");
+        notInTrade(me, mine);
         Item mi = mine.cur(), ti = theirs.cur();
         for (Offer o : d.offers) {
             if (o.active() && o.from.equals(me.name) && o.fromChain.equals(mine.id) && o.toChain.equals(theirs.id)) {
@@ -1051,6 +1071,8 @@ public class Store {
                 Chain myC = me.chain(o.toChain), theirC = them.chain(o.fromChain);
                 need(myC != null && myC.live() && myC.cur().item.equals(o.toItem.item), "You no longer have that item.");
                 need(theirC != null && theirC.live() && theirC.cur().item.equals(o.fromItem.item), "They no longer have that item.");
+                notInTrade(me, myC);
+                need(openTrade(them.name, theirC.id) == null, them.name + " is already trading that item with someone else. This offer opens again if that trade is cancelled.");
                 o.status = "accepted";
                 o.acceptedAt = System.currentTimeMillis();
                 notify(them, me.name + " accepted your clipup offer",
@@ -1895,6 +1917,8 @@ public class Store {
             j.put("appealed", c.appealed);
             j.put("appealDecided", c.appealDecided);
             j.put("boosted", c.boostUntil > now);
+            Offer deal = openTrade(me.name, c.id);
+            if (deal != null) j.put("tradeWith", deal.other(me.name));
             if (stats) {
                 j.put("views", c.viewers.size());
                 j.put("offers", c.offersReceived);
