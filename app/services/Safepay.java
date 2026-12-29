@@ -101,18 +101,12 @@ public class Safepay {
         p.put("currency", CURRENCY);
         p.put("interval", product.endsWith("_year") ? "YEAR" : "MONTH");
         p.put("interval_count", 1);
-        p.put("billing_cycles", 0); // until cancelled
         p.put("type", "RECURRING");
         p.put("product", "clipup " + (product.startsWith("max") ? "Max" : "Pro") + (product.endsWith("_year") ? " yearly" : " monthly"));
         p.put("active", true);
-        JsonNode data;
-        try {
-            data = call("POST", "/client/plans/v1/", om.createObjectNode().set("payload", p));
-        } catch (Refused first) {
-            // Safepay's guide wraps the fields in "payload"; its other libraries send them bare.
-            log.info("Safepay plan ({}): wrapped form refused ({}), trying the plain form", product, first.getMessage());
-            data = call("POST", "/client/plans/v1/", p);
-        }
+        // Safepay's guide also shows a "payload" wrapper and "billing_cycles", but its server refuses both.
+        // With no number of billing cycles, a plan renews until it is cancelled.
+        JsonNode data = call("POST", "/client/plans/v1/", p);
         String id = data.path("token").asText(data.path("plan_id").asText(""));
         if (!id.startsWith("plan_")) throw new IOException("Safepay sent no plan id: " + data);
         return id;
@@ -144,13 +138,6 @@ public class Safepay {
         call("POST", "/client/subscriptions/v1/" + enc(subscriptionId) + "/cancel", om.createObjectNode());
     }
 
-    /** Safepay answered, but said no. */
-    private static class Refused extends IOException {
-        Refused(String m) {
-            super(m);
-        }
-    }
-
     private JsonNode call(String method, String path, JsonNode body) throws IOException {
         HttpRequest req = HttpRequest.newBuilder(URI.create(api + path))
             .timeout(Duration.ofSeconds(25))
@@ -168,7 +155,7 @@ public class Safepay {
         }
         String text = res.body() == null ? "" : res.body();
         if (res.statusCode() >= 300) {
-            throw new Refused(res.statusCode() + " " + (text.length() > 300 ? text.substring(0, 300) : text));
+            throw new IOException(res.statusCode() + " " + (text.length() > 300 ? text.substring(0, 300) : text));
         }
         try {
             return om.readTree(text).path("data");
