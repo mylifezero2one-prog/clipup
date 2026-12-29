@@ -213,6 +213,35 @@ public class Safepay {
         }
     }
 
+    /** Test mode only: logs what Safepay says when the plan checkout's own lookups are made. Never logs a key or token. */
+    public void diagnose(String planId) {
+        try {
+            log.info("Safepay check, plan with our key: {}", call("GET", "/client/plans/v1/" + enc(planId), null));
+        } catch (IOException e) {
+            log.info("Safepay check, plan with our key failed: {}", e.getMessage());
+        }
+        try {
+            String t = token();
+            String[] parts = t.split("\\.");
+            log.info("Safepay check, pass: {} parts, {} characters", parts.length, t.length());
+            if (parts.length == 3) {
+                JsonNode claims = om.readTree(java.util.Base64.getUrlDecoder().decode(parts[1]));
+                java.util.List<String> names = new ArrayList<>();
+                claims.fieldNames().forEachRemaining(names::add);
+                log.info("Safepay check, pass holds: {}", names);
+            }
+            for (String path : List.of("/client/plans/v1/" + enc(planId), "/client/plans/v1/" + enc(planId) + "/", "/user/v2/", "/user/meta/v2/country")) {
+                HttpRequest req = HttpRequest.newBuilder(URI.create(api + path)).timeout(Duration.ofSeconds(25))
+                    .header("Authorization", "Bearer " + t).header("Accept", "application/json").GET().build();
+                HttpResponse<String> r = http.send(req, HttpResponse.BodyHandlers.ofString());
+                String b = r.body().replace(t, "(pass)");
+                log.info("Safepay check, {} with the pass: {} {}", path, r.statusCode(), b.length() > 300 ? b.substring(0, 300) : b);
+            }
+        } catch (Exception e) {
+            log.info("Safepay check, pass failed: {}", e.getMessage());
+        }
+    }
+
     private static String enc(String s) {
         return URLEncoder.encode(s, StandardCharsets.UTF_8);
     }

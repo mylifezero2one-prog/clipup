@@ -1562,6 +1562,7 @@ public class Store {
             for (String p : List.of("pro_month", "pro_year", "max_month", "max_year")) safepayPlan(p);
             log.info("Safepay: all plans are ready");
             log.info("Safepay: can look up subscriptions ({} found)", safepay.subscriptions().size());
+            if (safepay.sandbox()) safepay.diagnose(safepayPlan("pro_month"));
         } catch (Exception e) {
             log.warn("Safepay isn't ready: {}", e.getMessage());
         }
