@@ -13,7 +13,9 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -56,7 +58,7 @@ public class Safepay {
         String host = get(config, "clipup.safepay.host"); // only for local tests
         api = !host.isEmpty() ? host : sandbox() ? "https://sandbox.api.getsafepay.com" : "https://api.getsafepay.com";
         pages = !host.isEmpty() ? host : sandbox() ? "https://sandbox.api.getsafepay.com" : "https://getsafepay.com";
-        log.info("clipup payments: Safepay {}", !hasKeys() ? "off" : env + (open() ? "" : " (waiting for the webhook secret)"));
+        log.info("clipup payments: Safepay {}", !hasKeys() ? "off" : env + (webhookSecret.isEmpty() ? " (no webhook secret: clipup asks Safepay itself)" : ""));
     }
 
     private static String get(Config c, String key) {
@@ -67,9 +69,9 @@ public class Safepay {
         return !apiKey.isEmpty() && !secretKey.isEmpty();
     }
 
-    /** Ready to take payments. Without the webhook secret clipup would never learn that someone paid. */
+    /** Ready to take payments. Real ones also need the webhook; in test mode asking Safepay (see find) is enough. */
     public boolean open() {
-        return hasKeys() && !webhookSecret.isEmpty();
+        return hasKeys() && (sandbox() || !webhookSecret.isEmpty());
     }
 
     public boolean sandbox() {
@@ -136,6 +138,53 @@ public class Safepay {
     /** Stops a subscription for good: Safepay won't charge it again. */
     public void cancel(String subscriptionId) throws IOException {
         call("POST", "/client/subscriptions/v1/" + enc(subscriptionId) + "/cancel", om.createObjectNode());
+    }
+
+    /** Whether a one-time payment went through. */
+    public boolean paid(String tracker) throws IOException {
+        JsonNode d = call("GET", "/reporter/api/v1/payments/" + enc(tracker), null);
+        return "TRACKER_ENDED".equals(d.path("tracker").path("state").asText(d.path("state").asText("")));
+    }
+
+    /** The newest subscriptions at Safepay, whatever wrapping the list comes in. */
+    public List<JsonNode> subscriptions() throws IOException {
+        List<JsonNode> out = new ArrayList<>();
+        JsonNode d = call("GET", "/client/subscriptions/v1/search?limit=100", null);
+        if (!d.isArray()) {
+            JsonNode list = null;
+            for (JsonNode v : d) if (v.isArray()) list = v;
+            d = list;
+        }
+        if (d != null) d.forEach(out::add);
+        return out;
+    }
+
+    public JsonNode subscription(String id) throws IOException {
+        JsonNode d = call("GET", "/client/subscriptions/v1/" + enc(id), null);
+        return d.path("subscription").isObject() ? d.path("subscription") : d;
+    }
+
+    /** A subscription's own id (sub_...). */
+    public static String idOf(JsonNode sub) {
+        String t = sub.path("token").asText("");
+        return t.startsWith("sub_") ? t : sub.path("id").asText("");
+    }
+
+    /** The id of the plan a subscription is for. */
+    public static String planOf(JsonNode sub) {
+        String p = sub.path("plan_id").asText("");
+        return !p.isEmpty() ? p : sub.path("plan").path("token").asText(sub.path("plan").path("id").asText(sub.path("plan").asText("")));
+    }
+
+    /** When the time paid for ends (seconds), or 0. */
+    public static long endOf(JsonNode sub) {
+        JsonNode e = sub.path("current_period_end_date");
+        if (e.path("seconds").asLong(0) > 0) return e.path("seconds").asLong();
+        try {
+            return java.time.Instant.parse(e.asText("")).getEpochSecond();
+        } catch (Exception x) {
+            return 0;
+        }
     }
 
     private JsonNode call(String method, String path, JsonNode body) throws IOException {

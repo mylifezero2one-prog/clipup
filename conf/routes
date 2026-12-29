@@ -21,6 +21,7 @@ POST    /api/id/start              controllers.ApiController.idStart(request: Re
 POST    /api/id/refresh            controllers.ApiController.idRefresh(request: Request)
 POST    /api/plan/manage           controllers.ApiController.managePlan(request: Request)
 POST    /api/pay/start             controllers.ApiController.payStart(request: Request)
+POST    /api/pay/check             controllers.ApiController.payCheck(request: Request)
 POST    /api/plan/cancel           controllers.ApiController.cancelPlan(request: Request)
 + nocsrf
 POST    /webhooks/safepay          controllers.ApiController.safepayWebhook(request: Request)

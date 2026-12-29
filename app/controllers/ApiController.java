@@ -211,6 +211,15 @@ public class ApiController extends Controller {
         });
     }
 
+    /** After the member comes back from Safepay: asks Safepay whether the payment went through. */
+    public Result payCheck(Http.Request request) {
+        return handle(() -> {
+            String name = user(request);
+            store.askSafepay(name);
+            return ok(store.state(name));
+        });
+    }
+
     /** Stops a Safepay plan renewing. */
     public Result cancelPlan(Http.Request request) {
         return handle(() -> {

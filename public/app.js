@@ -652,7 +652,13 @@ function cancelPlanModal(){const pl=ME().plan;confirmModal("Cancel your plan?","
 /** Back from Safepay's page (/?paid=1 or /?paid=0). The payment itself is confirmed by Safepay to the server. */
 function paidReturn(){const p=new URLSearchParams(location.search).get("paid");if(p===null)return;history.replaceState(null,"",location.pathname);page="settings";
   if(p!=="1"){toast("Payment cancelled. You weren't charged.");return}
-  toast("Thanks. Waiting for your payment to be confirmed…");let n=0;const t=setInterval(()=>{poll();if(++n>10)clearInterval(t)},3000)}
+  toast("Thanks. Checking your payment…");
+  let n=0,before=null;const sum=m=>m.plan.name+m.plan.interval+m.plan.until+"/"+m.id.credits;
+  const look=()=>{const last=S.me?sum(S.me):null;if(before===null)before=last;
+    api("/api/pay/check",{}).then(j=>{if(!j.signedIn)return;const got=before!==null&&sum(j.me)!==before;if(before===null)before=sum(j.me);setState(j);
+      if(got){toast("Payment confirmed. Thank you!");return}
+      if(++n<10)setTimeout(look,3000);else if(j.me.plan.name==="free"&&!j.me.id.credits)toast("We're still waiting for Safepay. Your account updates by itself once the payment is confirmed.")}).catch(()=>{if(++n<10)setTimeout(look,3000)})};
+  api("/api/state").then(j=>{if(j.signedIn)before=sum(j.me);look()}).catch(look)}
 function checkout(product){if(S.services&&S.services.safepay){safepayGo(product);return}
   const cfg=S.services&&S.services.paddle;if(!cfg){toast("Payments are coming soon.");return}
   paddle().then(()=>Paddle.Checkout.open({items:[{priceId:cfg.prices[product],quantity:1}],customer:{email:ME().email},customData:{user:ME().name}})).catch(e=>toast(e.message||"Checkout couldn't open. Try again."))}

@@ -106,7 +106,10 @@ public class Store {
                 paddle.checkoutOpen() ? paddle.pageConfig() : null, get(config, "clipup.ads.client"), get(config, "clipup.ads.slot"), didit.live()));
         this.pusher = pusher;
         this.safepay = safepay;
-        if (safepay.hasKeys()) timer.schedule(this::prepareSafepay, 5, TimeUnit.SECONDS);
+        if (safepay.hasKeys()) {
+            timer.schedule(this::prepareSafepay, 5, TimeUnit.SECONDS);
+            timer.scheduleAtFixedRate(this::askSafepayAboutAll, 10, 60, TimeUnit.MINUTES);
+        }
         timer.scheduleAtFixedRate(this::weeklySummary, 1, 60, TimeUnit.MINUTES);
         timer.scheduleAtFixedRate(this::sweep, 5, 60, TimeUnit.MINUTES);
     }
@@ -1558,6 +1561,7 @@ public class Store {
             log.info("Safepay: the keys work");
             for (String p : List.of("pro_month", "pro_year", "max_month", "max_year")) safepayPlan(p);
             log.info("Safepay: all plans are ready");
+            log.info("Safepay: can look up subscriptions ({} found)", safepay.subscriptions().size());
         } catch (Exception e) {
             log.warn("Safepay isn't ready: {}", e.getMessage());
         }
@@ -1590,7 +1594,7 @@ public class Store {
             if (idcheck && (u.idVerified || u.idCredits > 0)) throw new ApiException("You already have an ID check.");
             if (!idcheck && !u.paddleSubscription.isEmpty()) throw new ApiException("Cancel your current plan first.");
         }
-        String ref = "cu_" + UUID.randomUUID();
+        String ref = "cu_" + System.currentTimeMillis() + "_" + UUID.randomUUID();
         String site = mailer.baseUrl(baseUrl);
         String url;
         String pending = product;
@@ -1613,6 +1617,92 @@ public class Store {
             persist();
         }
         return url;
+    }
+
+    /**
+     * The backup for Safepay's messages: asks Safepay whether this member's started payments went through and whether
+     * their plan renewed. Harmless to run twice. Not synchronized: it waits for Safepay.
+     */
+    public void askSafepay(String name) {
+        if (safepay == null || !safepay.hasKeys()) return;
+        Map<String, String> pending;
+        String sub;
+        boolean due;
+        synchronized (this) {
+            User u = real(name);
+            pending = new LinkedHashMap<>(u.payRefs);
+            sub = u.safepaySubscription;
+            due = !sub.isEmpty() && u.planUntil - 2 * DAY_MS < System.currentTimeMillis();
+        }
+        try {
+            List<JsonNode> subs = null;
+            for (Map.Entry<String, String> p : pending.entrySet()) {
+                if (p.getValue().contains("|")) {
+                    String tracker = p.getValue().substring(p.getValue().indexOf('|') + 1);
+                    if (!safepay.paid(tracker)) continue;
+                    ObjectNode e = asked("payment.succeeded", tracker);
+                    e.putObject("data").put("tracker", tracker).put("state", "TRACKER_ENDED");
+                    safepayEvent(e);
+                } else {
+                    if (subs == null) subs = safepay.subscriptions();
+                    for (JsonNode s : subs) if (p.getKey().equals(s.path("reference").asText(""))) subscriptionNow(s);
+                }
+            }
+            if (due) subscriptionNow(safepay.subscription(sub));
+        } catch (java.io.IOException e) {
+            log.warn("Safepay couldn't be asked about a payment: {}", e.getMessage());
+        }
+        // Checkouts nobody finished: stop asking after 3 days.
+        synchronized (this) {
+            long old = System.currentTimeMillis() - 3 * DAY_MS;
+            boolean removed = false;
+            for (User u : d.users.values()) removed |= u.payRefs.keySet().removeIf(r -> startedAt(r) < old);
+            if (removed) persist();
+        }
+    }
+
+    /** Passes on what Safepay says about a subscription, as if Safepay had sent it. */
+    private void subscriptionNow(JsonNode s) {
+        String id = Safepay.idOf(s), status = s.path("status").asText("").toUpperCase(Locale.ROOT);
+        long end = Safepay.endOf(s);
+        if (status.equals("ACTIVE")) {
+            ObjectNode e = asked("subscription.payment.succeeded", id + ":" + end);
+            ObjectNode x = e.putObject("data");
+            x.put("id", id).put("plan_id", Safepay.planOf(s)).put("reference", s.path("reference").asText(""));
+            x.putObject("current_period_end_date").put("seconds", end);
+            safepayEvent(e);
+        } else if (status.equals("CANCELED") || status.equals("CANCELLED") || status.equals("ENDED")) {
+            ObjectNode e = asked("subscription.canceled", id);
+            e.putObject("data").put("id", id);
+            safepayEvent(e);
+        }
+    }
+
+    private ObjectNode asked(String type, String what) {
+        return om.createObjectNode().put("token", "asked:" + type + ":" + what).put("type", type);
+    }
+
+    private static long startedAt(String ref) {
+        try {
+            return Long.parseLong(ref.split("_")[1]);
+        } catch (RuntimeException e) {
+            return 0;
+        }
+    }
+
+    /** Every hour: catches payments and renewals that Safepay's messages missed. */
+    private void askSafepayAboutAll() {
+        List<String> names = new ArrayList<>();
+        synchronized (this) {
+            for (User u : d.users.values()) if (!u.payRefs.isEmpty() || !u.safepaySubscription.isEmpty()) names.add(u.name);
+        }
+        for (String n : names) {
+            try {
+                askSafepay(n);
+            } catch (Exception e) {
+                log.warn("Safepay check failed for a member", e); // e.g. they deleted their account meanwhile
+            }
+        }
     }
 
     /** Stops the member's plan renewing. They keep it until the end of the time they paid for. */
