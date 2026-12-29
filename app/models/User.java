@@ -48,6 +48,10 @@ public class User {
     public boolean planCancelling;
     public String paddleCustomer = "";
     public String paddleSubscription = "";
+    /** The Safepay subscription that is being charged now, or empty. */
+    public String safepaySubscription = "";
+    /** Safepay payments started but not confirmed yet: our reference -> product (for one-time payments "product|tracker"). */
+    public java.util.Map<String, String> payRefs = new java.util.LinkedHashMap<>();
     public int boostCredits;
     public String boostMonth = "";
     /** Boosts earned by inviting friends; usable on any plan, never expire. */

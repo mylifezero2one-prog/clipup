@@ -76,7 +76,7 @@ public class Store {
     public record Login(String name, int version) {}
 
     /** The site-wide services the page needs to know about. */
-    public record Services(String googleClientId, boolean ids, ObjectNode paddle, String adsClient, String adsSlot) {}
+    public record Services(String googleClientId, boolean ids, ObjectNode paddle, String adsClient, String adsSlot, boolean didit) {}
 
     private final ObjectMapper om = new ObjectMapper()
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
@@ -87,6 +87,8 @@ public class Store {
     private final Paddle paddle;
     private final Services services;
     private Pusher pusher = Pusher.OFF;
+    /** Null when this Store was made without Safepay. */
+    private Safepay safepay;
     private final Data d = new Data();
     /** What each record looked like when last saved, so only changed records are written. */
     private final Map<String, String> saved = new HashMap<>();
@@ -98,11 +100,13 @@ public class Store {
     private String base = "";
 
     @Inject
-    public Store(Config config, JdbcDocStore db, Mailer mailer, AiJudge judge, Paddle paddle, GoogleAuth google, Didit didit, Pusher pusher) {
+    public Store(Config config, JdbcDocStore db, Mailer mailer, AiJudge judge, Paddle paddle, GoogleAuth google, Didit didit, Pusher pusher, Safepay safepay) {
         this(config, (DocStore) db, mailer, judge, paddle,
             new Services(google.live() ? google.clientId() : "", didit.live() && paddle.checkoutOpen(),
-                paddle.checkoutOpen() ? paddle.pageConfig() : null, get(config, "clipup.ads.client"), get(config, "clipup.ads.slot")));
+                paddle.checkoutOpen() ? paddle.pageConfig() : null, get(config, "clipup.ads.client"), get(config, "clipup.ads.slot"), didit.live()));
         this.pusher = pusher;
+        this.safepay = safepay;
+        if (safepay.hasKeys()) timer.schedule(this::prepareSafepay, 5, TimeUnit.SECONDS);
         timer.scheduleAtFixedRate(this::weeklySummary, 1, 60, TimeUnit.MINUTES);
         timer.scheduleAtFixedRate(this::sweep, 5, 60, TimeUnit.MINUTES);
     }
@@ -156,6 +160,11 @@ public class Store {
                 d.meta.putAll(om.readValue(meta, new TypeReference<Map<String, Long>>() { }));
                 saved.put("meta/site", meta);
             }
+            String plans = db.loadAll("pay").get("plans");
+            if (plans != null) {
+                d.payPlans.putAll(om.readValue(plans, new TypeReference<Map<String, String>>() { }));
+                saved.put("pay/plans", plans);
+            }
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("A saved record could not be read", e);
         }
@@ -208,6 +217,7 @@ public class Store {
             for (Report r : d.reports) current.put("report/" + r.id, om.writeValueAsString(r));
             for (Map.Entry<String, Token> e : d.tokens.entrySet()) current.put("token/" + e.getKey(), om.writeValueAsString(e.getValue()));
             current.put("meta/site", om.writeValueAsString(d.meta));
+            current.put("pay/plans", om.writeValueAsString(d.payPlans));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
         }
@@ -1533,6 +1543,200 @@ public class Store {
         persist();
     }
 
+    // ---------- payments (Safepay) ----------
+
+    /** Whether this member can pay through Safepay. In test mode only the owner can, so nobody gets a plan with a test card. */
+    private boolean safepayFor(User u) {
+        if (safepay == null || !safepay.open()) return false;
+        return !safepay.sandbox() || (u.emailVerified && !u.email.isEmpty() && u.email.equalsIgnoreCase(mailer.ownerEmail()));
+    }
+
+    /** Checks the keys after a start, and creates the four plans at Safepay the first time. Not synchronized: it waits for Safepay. */
+    private void prepareSafepay() {
+        try {
+            safepay.token();
+            log.info("Safepay: the keys work");
+            for (String p : List.of("pro_month", "pro_year", "max_month", "max_year")) safepayPlan(p);
+            log.info("Safepay: all plans are ready");
+        } catch (Exception e) {
+            log.warn("Safepay isn't ready: {}", e.getMessage());
+        }
+    }
+
+    /** Safepay's id for a plan, creating the plan if needed. */
+    private String safepayPlan(String product) throws java.io.IOException {
+        String key = safepay.planKey(product);
+        synchronized (this) {
+            String id = d.payPlans.get(key);
+            if (id != null) return id;
+        }
+        String id = safepay.createPlan(product);
+        synchronized (this) {
+            d.payPlans.put(key, id);
+            persist();
+        }
+        log.info("Safepay: created plan {}", key);
+        return id;
+    }
+
+    /** Starts a payment and returns Safepay's page to send the member to. Not synchronized: it waits for Safepay. */
+    public String startPayment(String name, String product, String baseUrl) {
+        boolean idcheck = "idcheck".equals(product);
+        synchronized (this) {
+            User u = real(name);
+            if (!safepayFor(u)) throw new ApiException("Payments are coming soon.");
+            if (!Safepay.isProduct(product)) throw new ApiException("Pick a plan first.");
+            if (idcheck && !services.didit()) throw new ApiException("ID checks aren't available yet.");
+            if (idcheck && (u.idVerified || u.idCredits > 0)) throw new ApiException("You already have an ID check.");
+            if (!idcheck && !u.paddleSubscription.isEmpty()) throw new ApiException("Cancel your current plan first.");
+        }
+        String ref = "cu_" + UUID.randomUUID();
+        String site = mailer.baseUrl(baseUrl);
+        String url;
+        String pending = product;
+        try {
+            if (idcheck) {
+                Safepay.Checkout c = safepay.oneTime(product, ref, site);
+                pending = product + "|" + c.tracker();
+                url = c.url();
+            } else {
+                url = safepay.planUrl(safepayPlan(product), ref, site);
+            }
+        } catch (java.io.IOException e) {
+            log.warn("Safepay checkout failed: {}", e.getMessage());
+            throw new ApiException(502, "The payment page couldn't open. You weren't charged. Please try again in a minute.");
+        }
+        synchronized (this) {
+            User u = real(name);
+            u.payRefs.put(ref, pending);
+            while (u.payRefs.size() > 20) u.payRefs.remove(u.payRefs.keySet().iterator().next());
+            persist();
+        }
+        return url;
+    }
+
+    /** Stops the member's plan renewing. They keep it until the end of the time they paid for. */
+    public void cancelPlan(String name) {
+        String sub;
+        synchronized (this) {
+            sub = real(name).safepaySubscription;
+        }
+        if (sub.isEmpty()) throw new ApiException("You don't have a plan that renews.");
+        try {
+            safepay.cancel(sub);
+        } catch (java.io.IOException e) {
+            log.warn("Safepay cancel failed: {}", e.getMessage());
+            throw new ApiException(502, "Your plan couldn't be cancelled right now. Please try again in a minute, or email us.");
+        }
+        synchronized (this) {
+            stopped(real(name), sub);
+            persist();
+        }
+    }
+
+    private void stopped(User u, String sub) {
+        if (!u.safepaySubscription.equals(sub)) return;
+        u.safepaySubscription = "";
+        u.planCancelling = true;
+    }
+
+    /** Applies a verified Safepay message. If a new plan replaced an old one, the old one is then cancelled. */
+    public void safepayEvent(JsonNode e) {
+        String old = applySafepay(e);
+        if (old.isEmpty()) return;
+        try {
+            safepay.cancel(old);
+        } catch (java.io.IOException x) {
+            log.error("Safepay: couldn't cancel the replaced subscription {}. Cancel it in Safepay's dashboard. {}", old, x.getMessage());
+            if (!mailer.ownerEmail().isEmpty()) {
+                mailer.send(mailer.ownerEmail(), "clipup: cancel a subscription in Safepay",
+                    "Hi,\n\nA member switched plans, but their old Safepay subscription couldn't be cancelled automatically:\n\n" + old
+                        + "\n\nPlease cancel it in Safepay's dashboard so they aren't charged twice.\n\nclipup");
+            }
+        }
+    }
+
+    /** Returns a subscription that must be cancelled because a new one replaced it, or "". */
+    private synchronized String applySafepay(JsonNode e) {
+        String type = e.path("type").asText("");
+        JsonNode data = e.path("data");
+        String eventKey = "safepay:" + e.path("token").asText(type + ":" + data.path("id").asText("") + data.path("transaction_id").asText(data.path("tracker").asText("")));
+        if (d.meta.containsKey(eventKey)) return ""; // already handled
+        String replaced = "";
+        if (type.equals("payment.succeeded")) {
+            // Also sent for every plan payment; only our one-time payments have a tracker we saved.
+            String tracker = data.path("tracker").asText("");
+            User u = null;
+            String ref = "";
+            for (User x : d.users.values()) {
+                for (Map.Entry<String, String> r : x.payRefs.entrySet()) {
+                    if (!tracker.isEmpty() && r.getValue().equals("idcheck|" + tracker)) {
+                        u = x;
+                        ref = r.getKey();
+                    }
+                }
+            }
+            if (u == null || !"TRACKER_ENDED".equals(data.path("state").asText(""))) return "";
+            u.payRefs.remove(ref);
+            u.idCredits += 2; // one check and one free retry
+            count("idPurchases");
+        } else if (type.equals("subscription.payment.succeeded")) {
+            String id = data.path("id").asText("");
+            String ref = data.path("reference").asText("");
+            if (id.isEmpty() || !"COMPLETE".equals(data.path("transaction_status").asText("COMPLETE"))) return "";
+            User u = null;
+            boolean first = false;
+            for (User x : d.users.values()) {
+                if (x.safepaySubscription.equals(id)) {
+                    u = x;
+                    first = false;
+                    break;
+                }
+                if (!ref.isEmpty() && x.payRefs.containsKey(ref)) {
+                    u = x;
+                    first = true;
+                }
+            }
+            String product = safepayProduct(data.path("plan_id").asText(""));
+            if (u == null || product == null) {
+                log.warn("Safepay payment for an unknown {}: subscription {}, plan {}", u == null ? "member" : "plan", id, data.path("plan_id").asText(""));
+                return "";
+            }
+            if (first && !u.safepaySubscription.equals(id)) {
+                replaced = u.safepaySubscription;
+                u.safepaySubscription = id;
+            }
+            u.payRefs.remove(ref);
+            String[] pi = product.split("_");
+            long now = System.currentTimeMillis();
+            long ends = data.path("current_period_end_date").path("seconds").asLong(0) * 1000;
+            if (ends <= now) ends = now + (pi[1].equals("year") ? 365 : 31) * DAY_MS;
+            u.plan = pi[0];
+            u.planInterval = pi[1];
+            u.planUntil = ends + DAY_MS; // a day's grace for the renewal to arrive
+            u.planCancelling = false;
+            refreshPlan(u);
+        } else if (type.equals("subscription.canceled") || type.equals("subscription.ended")) {
+            String id = data.path("id").asText("");
+            for (User x : d.users.values()) if (!id.isEmpty()) stopped(x, id);
+        } else {
+            return "";
+        }
+        d.meta.put(eventKey, System.currentTimeMillis());
+        long cutoff = System.currentTimeMillis() - 60 * DAY_MS;
+        d.meta.entrySet().removeIf(en -> en.getKey().startsWith("safepay:") && en.getValue() < cutoff);
+        persist();
+        return replaced;
+    }
+
+    /** "pro_month" etc. for a Safepay plan id, or null. */
+    private String safepayProduct(String planId) {
+        for (Map.Entry<String, String> p : d.payPlans.entrySet()) {
+            if (p.getValue().equals(planId)) return p.getKey().split(":")[1];
+        }
+        return null;
+    }
+
     private static long time(String iso) {
         try {
             return Instant.parse(iso).toEpochMilli();
@@ -1631,6 +1835,7 @@ public class Store {
         pl.put("boosts", (plan.equals("max") ? me.boostCredits : 0) + me.bonusBoosts);
         pl.put("bonus", me.bonusBoosts);
         pl.put("manage", !me.paddleSubscription.isEmpty());
+        pl.put("cancel", !me.safepaySubscription.isEmpty());
         ObjectNode id = m.putObject("id");
         id.put("verified", me.idVerified);
         id.put("credits", me.idCredits);
@@ -1662,7 +1867,9 @@ public class Store {
 
         ObjectNode sv = v.putObject("services");
         sv.put("google", services.googleClientId());
-        sv.put("ids", services.ids());
+        boolean sp = safepayFor(me);
+        sv.put("ids", services.ids() || (sp && services.didit()));
+        if (sp) sv.putObject("safepay").put("test", safepay.sandbox());
         if (services.paddle() != null) sv.set("paddle", services.paddle());
         if (!plan.equals("max") && !services.adsClient().isEmpty()) {
             sv.putObject("ads").put("client", services.adsClient()).put("slot", services.adsSlot());

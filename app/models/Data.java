@@ -13,4 +13,6 @@ public class Data {
     public Map<String, Token> tokens = new LinkedHashMap<>();
     /** Small site-wide values: weekly summary counters, last summary time. */
     public Map<String, Long> meta = new LinkedHashMap<>();
+    /** Safepay's id for each plan we sell (see Safepay.planKey). */
+    public Map<String, String> payPlans = new LinkedHashMap<>();
 }

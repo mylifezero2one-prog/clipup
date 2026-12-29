@@ -19,6 +19,7 @@ import services.DocStore;
 import services.GoogleAuth;
 import services.Mailer;
 import services.Paddle;
+import services.Safepay;
 import services.Places;
 import services.Store;
 
@@ -30,13 +31,15 @@ public class ApiController extends Controller {
     private final Store store;
     private final GoogleAuth google;
     private final Paddle paddle;
+    private final Safepay safepay;
     private final Didit didit;
     private final Mailer mailer;
     private final Places places;
     private final ObjectMapper om = new ObjectMapper();
 
     @Inject
-    public ApiController(Store store, GoogleAuth google, Paddle paddle, Didit didit, Mailer mailer, Places places) {
+    public ApiController(Store store, GoogleAuth google, Paddle paddle, Didit didit, Mailer mailer, Places places, Safepay safepay) {
+        this.safepay = safepay;
         this.places = places;
         this.store = store;
         this.google = google;
@@ -197,6 +200,43 @@ public class ApiController extends Controller {
             o.put("url", url);
             return ok(o);
         });
+    }
+
+    /** Starts a payment and returns Safepay's page to send the member to. */
+    public Result payStart(Http.Request request) {
+        return handle(() -> {
+            ObjectNode o = Json.newObject();
+            o.put("url", store.startPayment(user(request), body(request).path("product").asText(""), origin(request)));
+            return ok(o);
+        });
+    }
+
+    /** Stops a Safepay plan renewing. */
+    public Result cancelPlan(Http.Request request) {
+        return handle(() -> {
+            String name = user(request);
+            store.cancelPlan(name);
+            return ok(store.state(name));
+        });
+    }
+
+    @BodyParser.Of(BodyParser.Bytes.class)
+    public Result safepayWebhook(Http.Request request) {
+        byte[] raw = request.body().asBytes().toArray();
+        if (!safepay.verify(raw, request.header("X-SFPY-SIGNATURE").orElse(null))) {
+            log.warn("Safepay message refused: the signature didn't match");
+            return unauthorized();
+        }
+        try {
+            JsonNode e = om.readTree(raw);
+            log.info("Safepay message: {}", e.path("type").asText("unknown"));
+            store.safepayEvent(e);
+        } catch (ApiException e) {
+            return status(500); // not saved: Safepay sends it again
+        } catch (Exception e) {
+            log.warn("Safepay message could not be read", e);
+        }
+        return ok();
     }
 
     // ---------- helpers ----------

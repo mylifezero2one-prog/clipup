@@ -618,7 +618,7 @@ function settings(m){const me=ME();
   sec("Plan",c=>{const pl=me.plan;
     c.appendChild(el("p","",planName(pl.name)+" plan"+(pl.name!=="free"?" · "+(pl.interval==="year"?"yearly":"monthly")+" · "+(pl.cancelling?"ends ":"renews ")+new Date(pl.until-86400000).toLocaleDateString():"")));
     c.appendChild(el("p","mut",pl.active+" of "+pl.limit+(pl.limit===1?" item":" items")+" in use"));
-    c.appendChild(row(btn("pill",pl.name==="free"?"See Pro and Max":"See plans",()=>goPage("plans")),pl.manage?btn("pill g","Manage or cancel plan",()=>api("/api/plan/manage",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message))):null))});
+    c.appendChild(row(btn("pill",pl.name==="free"?"See Pro and Max":"See plans",()=>goPage("plans")),pl.manage?btn("pill g","Manage or cancel plan",()=>api("/api/plan/manage",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message))):pl.cancel?btn("pill g","Cancel plan",cancelPlanModal):null))});
   sec("Security",c=>{c.appendChild(el("p","mut",(me.google?"Signed in with Google. ":"")+(me.hasPassword?"You have a password.":"No password set.")));
     c.appendChild(row(btn("pill g",me.hasPassword?"Change password":"Set a password",passwordModal)))});
   sec("Account",c=>{c.appendChild(row(btn("pill g","Log out",logout),btn("pill g danger","Delete account",deleteModal)))})}
@@ -644,7 +644,17 @@ function paddle(){const cfg=S.services&&S.services.paddle;if(!cfg)return Promise
     if(cfg.token.startsWith("test_"))Paddle.Environment.set("sandbox");
     Paddle.Initialize({token:cfg.token,eventCallback:e=>{if(e&&e.name==="checkout.completed"){toast("Payment received. Updating your account…");let n=0;const t=setInterval(()=>{poll();if(++n>10)clearInterval(t)},2000)}}})});
   return paddleReady}
-function checkout(product){const cfg=S.services&&S.services.paddle;if(!cfg){toast("Payments are coming soon.");return}
+/** Payments are open to this member, through Safepay or Paddle. */
+function payOn(){return !!(S.services&&(S.services.safepay||S.services.paddle))}
+function safepayGo(product){toast("Opening the payment page…");api("/api/pay/start",{product:product}).then(j=>{location.href=j.url}).catch(e=>toast(e.message))}
+function cancelPlanModal(){const pl=ME().plan;confirmModal("Cancel your plan?","It won't renew. You keep "+planName(pl.name)+" until "+new Date(pl.until-86400000).toLocaleDateString()+".","Cancel my plan",
+  ()=>api("/api/plan/cancel",{}).then(j=>{closeM();setState(j);toast("Your plan won't renew.")}).catch(e=>toast(e.message)))}
+/** Back from Safepay's page (/?paid=1 or /?paid=0). The payment itself is confirmed by Safepay to the server. */
+function paidReturn(){const p=new URLSearchParams(location.search).get("paid");if(p===null)return;history.replaceState(null,"",location.pathname);page="settings";
+  if(p!=="1"){toast("Payment cancelled. You weren't charged.");return}
+  toast("Thanks. Waiting for your payment to be confirmed…");let n=0;const t=setInterval(()=>{poll();if(++n>10)clearInterval(t)},3000)}
+function checkout(product){if(S.services&&S.services.safepay){safepayGo(product);return}
+  const cfg=S.services&&S.services.paddle;if(!cfg){toast("Payments are coming soon.");return}
   paddle().then(()=>Paddle.Checkout.open({items:[{priceId:cfg.prices[product],quantity:1}],customer:{email:ME().email},customData:{user:ME().name}})).catch(e=>toast(e.message||"Checkout couldn't open. Try again."))}
 function plans(m){const me=ME(),cur=me.plan.name;
   m.appendChild(el("h2","","Plans"));m.appendChild(el("p","mut","Trade more items at once, see who views them, and more."));
@@ -655,16 +665,19 @@ function plans(m){const me=ME(),cur=me.plan.name;
     if(key!=="free"&&planYearly)c.appendChild(el("div","mut",key==="pro"?"$1.67 a month, billed yearly":"$4.17 a month, billed yearly"));
     const ul=el("ul");perks.forEach(p=>ul.appendChild(el("li","",p)));c.appendChild(ul);
     if(cur===key)c.appendChild(el("div","tag accepted","Your plan"));
-    else if(key!=="free"&&!(S.services&&S.services.paddle)){const b=btn("pill","Coming soon",()=>{});b.disabled=true;c.appendChild(b)}
-    else if(key!=="free"){const b=btn("pill",cur==="free"?"Get "+title:"Switch to "+title,()=>{if(cur!=="free"&&me.plan.manage){api("/api/plan/manage",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message));return}checkout(key+(planYearly?"_year":"_month"))});c.appendChild(b)}
+    else if(key!=="free"&&!payOn()){const b=btn("pill","Coming soon",()=>{});b.disabled=true;c.appendChild(b)}
+    else if(key!=="free"){const b=btn("pill",cur==="free"?"Get "+title:"Switch to "+title,()=>{if(cur!=="free"&&me.plan.manage){api("/api/plan/manage",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message));return}
+      const prod=key+(planYearly?"_year":"_month");
+      if(cur!=="free"){confirmModal("Switch to "+title+"?","You pay for "+title+" today and it starts right away. Your "+planName(cur)+" plan stops, and unused days aren't refunded automatically.","Continue",()=>{closeM();checkout(prod)});return}
+      checkout(prod)});c.appendChild(b)}
     grid.appendChild(c)};
   card("free","Free","$0",["1 item at a time","Ads shown"]);
   card("pro","Pro",planYearly?PRICES.pro_year:PRICES.pro_month,["3 items at once","Item stats: views and offers","Pro badge on your profile"]);
   card("max","Max",planYearly?PRICES.max_year:PRICES.max_month,["No ads","5 items at once","1 free boost every month","Item stats: views and offers","Max badge on your profile"],true);
   m.appendChild(grid);
-  m.appendChild(el("p","mut small","Plans renew automatically until you cancel. Cancel any time in Settings; your plan stays until the paid period ends. Every payment has a 30-day money-back guarantee. Free and Pro show ads. Our order process is conducted by our online reseller Paddle.com, the Merchant of Record for all our orders."));
+  m.appendChild(el("p","mut small","Plans renew automatically until you cancel. Cancel any time in Settings; your plan stays until the paid period ends. Every payment has a 30-day money-back guarantee. Free and Pro show ads."+(S.services&&S.services.safepay?" Payments are handled by Safepay."+(S.services.safepay.test?" Test mode: only you can see this, and no real money moves.":""):" Our order process is conducted by our online reseller Paddle.com, the Merchant of Record for all our orders.")));
   m.appendChild(agree("By paying, you agree to the ",[["Terms","/terms"],["Refund Policy","/refunds"]]));
-  if(!(S.services&&S.services.paddle))m.appendChild(el("p","dsc","Payments are coming soon."))}
+  if(!payOn())m.appendChild(el("p","dsc","Payments are coming soon."))}
 
 /* ---------- top bar and menu ---------- */
 function closeMenu(){$("menu").hidden=true}
@@ -717,7 +730,7 @@ window.addEventListener("appinstalled",()=>{installEvt=null;showInstall()});
 if($("lpApp"))$("lpApp").onclick=installApp;
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("/sw.js").catch(()=>{}));
 showInstall();
-handleHash();
+handleHash();paidReturn();
 api("/api/state").then(j=>setState(j)).catch(e=>{S={signedIn:false};render();toast(navigator.onLine?e.message:"You're offline. Check your internet and try again.")});
 render();
 
