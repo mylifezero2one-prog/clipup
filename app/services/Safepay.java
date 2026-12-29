@@ -120,33 +120,6 @@ public class Safepay {
             + "&reference=" + enc(reference) + "&redirect_url=" + enc(baseUrl + "/?paid=1") + "&cancel_url=" + enc(baseUrl + "/?paid=0");
     }
 
-    private String rupeePlan = "";
-
-    /** Temporary, test mode only: what Safepay has saved about a plan. */
-    public String planText(String planId) throws IOException {
-        return call("GET", "/client/plans/v1/" + enc(planId) + "/", null).toString();
-    }
-
-    /** Temporary, test mode only: other ways to open the plan checkout, to find the one Safepay accepts. */
-    public String tryUrl(String kind, String planId, String baseUrl) throws IOException {
-        String ref = "test_" + System.currentTimeMillis();
-        if (kind.equals("once")) return oneTime("idcheck", ref, baseUrl).url();
-        if (kind.startsWith("pkr")) {
-            if (rupeePlan.isEmpty()) {
-                ObjectNode p = om.createObjectNode();
-                p.put("amount", "55000").put("currency", "PKR").put("interval", "MONTH").put("interval_count", 1);
-                p.put("type", "RECURRING").put("product", "clipup test in rupees").put("active", true);
-                rupeePlan = call("POST", "/client/plans/v1/", p).path("token").asText("");
-            }
-            planId = rupeePlan;
-            if (kind.equals("pkrlogin")) kind = "login";
-        }
-        String u = planUrl(planId, ref, baseUrl);
-        if (kind.equals("login")) return u.replace("/checkout/subscribe?", "/checkout/auth/login?");
-        if (kind.equals("embedded")) return u.replace("/checkout/subscribe?", "/embedded/?") + "&environment=" + env + "&source=hosted&tbt=" + enc(token());
-        return u;
-    }
-
     /** Starts a one-time payment. */
     public Checkout oneTime(String product, String reference, String baseUrl) throws IOException {
         ObjectNode b = om.createObjectNode();
@@ -173,10 +146,24 @@ public class Safepay {
         return "TRACKER_ENDED".equals(d.path("tracker").path("state").asText(d.path("state").asText("")));
     }
 
-    /** The newest subscriptions at Safepay, whatever wrapping the list comes in. */
+    /** The newest subscriptions at Safepay. */
     public List<JsonNode> subscriptions() throws IOException {
+        return list("/client/subscriptions/v1/search?limit=100");
+    }
+
+    /** The plans at Safepay, as short text for the log. */
+    public String plansText() throws IOException {
+        List<String> out = new ArrayList<>();
+        for (JsonNode p : list("/client/plans/v1/search?limit=100")) {
+            out.add(p.path("product").asText() + " " + p.path("currency").asText() + " " + p.path("token").asText());
+        }
+        return String.join(", ", out);
+    }
+
+    /** A list from Safepay, whatever wrapping it comes in. */
+    private List<JsonNode> list(String path) throws IOException {
         List<JsonNode> out = new ArrayList<>();
-        JsonNode d = call("GET", "/client/subscriptions/v1/search?limit=100", null);
+        JsonNode d = call("GET", path, null);
         if (!d.isArray()) {
             JsonNode list = null;
             for (JsonNode v : d) if (v.isArray()) list = v;
