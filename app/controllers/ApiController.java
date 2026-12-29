@@ -18,19 +18,17 @@ import services.Didit;
 import services.DocStore;
 import services.GoogleAuth;
 import services.Mailer;
-import services.Paddle;
 import services.Safepay;
 import services.Places;
 import services.Store;
 
-/** The JSON API the clipup page talks to, plus the webhooks Paddle and Didit call. */
+/** The JSON API the clipup page talks to, plus the webhooks Safepay and Didit call. */
 public class ApiController extends Controller {
     private static final Logger log = LoggerFactory.getLogger(ApiController.class);
     private static final String USER = "user";
     private static final String VERSION = "sv";
     private final Store store;
     private final GoogleAuth google;
-    private final Paddle paddle;
     private final Safepay safepay;
     private final Didit didit;
     private final Mailer mailer;
@@ -38,12 +36,11 @@ public class ApiController extends Controller {
     private final ObjectMapper om = new ObjectMapper();
 
     @Inject
-    public ApiController(Store store, GoogleAuth google, Paddle paddle, Didit didit, Mailer mailer, Places places, Safepay safepay) {
+    public ApiController(Store store, GoogleAuth google, Didit didit, Mailer mailer, Places places, Safepay safepay) {
         this.safepay = safepay;
         this.places = places;
         this.store = store;
         this.google = google;
-        this.paddle = paddle;
         this.didit = didit;
         this.mailer = mailer;
     }
@@ -175,32 +172,6 @@ public class ApiController extends Controller {
     }
 
     // ---------- payments ----------
-
-    @BodyParser.Of(BodyParser.Bytes.class)
-    public Result paddleWebhook(Http.Request request) {
-        byte[] raw = request.body().asBytes().toArray();
-        if (!paddle.verify(raw, request.header("Paddle-Signature").orElse(null))) return unauthorized();
-        try {
-            store.paddleEvent(om.readTree(raw));
-        } catch (ApiException e) {
-            return status(500);
-        } catch (Exception e) {
-            log.warn("Paddle webhook could not be read", e);
-        }
-        return ok();
-    }
-
-    /** A link to Paddle's page where members change, cancel or update payment for their plan. */
-    public Result managePlan(Http.Request request) {
-        return handle(() -> {
-            String[] ids = store.paddleIds(user(request));
-            String url = paddle.portalUrl(ids[0], ids[1]);
-            if (url == null) throw new ApiException(502, "The plan page couldn't open. Please try again in a minute.");
-            ObjectNode o = Json.newObject();
-            o.put("url", url);
-            return ok(o);
-        });
-    }
 
     /** Starts a payment and returns Safepay's page to send the member to. */
     public Result payStart(Http.Request request) {

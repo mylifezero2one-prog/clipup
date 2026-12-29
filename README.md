@@ -59,9 +59,9 @@ AI checking, payments, ID checks and ads. After each one, add its settings in Re
    | `APP_URL` | your site's address, e.g. `https://clipup.onrender.com` (add it after the first deploy) |
    | `BREVO_API_KEY`, `MAIL_FROM` | the Brevo key and the sender email you confirmed |
    | `OWNER_EMAIL` | your own email, for the weekly summary |
-   | `LEGAL_NAME` | your real full name (shown on the Terms, Privacy and Contact pages; Paddle checks it matches your Paddle account) |
+   | `LEGAL_NAME` | your real full name (shown on the Terms, Privacy and Contact pages) |
    | `LEGAL_ADDRESS` | your postal address, e.g. `House 12, Street 3, Gulberg, Lahore, Pakistan` (shown on the Privacy page) |
-   | `CONTACT_EMAIL` | the email members and Paddle can write to (if empty, `OWNER_EMAIL` is used) |
+   | `CONTACT_EMAIL` | the email members can write to (if empty, `OWNER_EMAIL` is used) |
 
    Render's free plan sleeps after 15 minutes without visitors. For a site that takes payments,
    use the cheapest paid instance so webhooks and the AI checks always run.
@@ -79,30 +79,11 @@ AI checking, payments, ID checks and ads. After each one, add its settings in Re
 Without this key, listings stay up, reports still auto-hide after 3 different members report,
 and everything waiting is reviewed once the key is added.
 
-### 6. Payments (Paddle) — paid out to Payoneer
-Paddle sells the plans and ID checks for you, handles tax, and pays you monthly
-(about 5% + $0.50 per sale; payout once you have $100 or more).
-1. Start with the **sandbox** (sandbox-vendors.paddle.com) to test with fake cards.
-2. **Catalog → Products**: create
-   - "clipup Pro" with two prices: $1.99 monthly and $19.99 yearly
-   - "clipup Max" with two prices: $4.99 monthly and $49.99 yearly
-   - "ID check" with one one-time price: $1.99
-3. **Developer tools → Authentication**: create a **client-side token** and an **API key**.
-4. **Developer tools → Notifications**: add a destination `APP_URL/webhooks/paddle`, tick the
-   `subscription.*` and `transaction.completed` events, and copy its **secret key**.
-5. Set:
-
-   | Name | Value |
-   |---|---|
-   | `PADDLE_CLIENT_TOKEN` | client-side token (starts with `test_` in the sandbox) |
-   | `PADDLE_API_KEY` | API key (used for the "Manage or cancel plan" link) |
-   | `PADDLE_WEBHOOK_SECRET` | the notification secret |
-   | `PADDLE_PRICE_PRO_MONTHLY`, `PADDLE_PRICE_PRO_YEARLY` | the two Pro price ids (`pri_...`) |
-   | `PADDLE_PRICE_MAX_MONTHLY`, `PADDLE_PRICE_MAX_YEARLY` | the two Max price ids |
-   | `PADDLE_PRICE_IDCHECK` | the ID check price id |
-
-6. When it works, apply for a live Paddle account (they check your website and identity),
-   repeat steps 2–5 there, and add your Payoneer bank details under **Business account → Payouts**.
+### 6. Payments (off)
+clipup is free, so nothing paid is shown. The Safepay code is kept but switched off.
+To open paid features: set `PAID_FEATURES=true`, `SAFEPAY_API_KEY`, `SAFEPAY_SECRET_KEY`,
+`SAFEPAY_WEBHOOK_SECRET` and `SAFEPAY_ENV=production`, and put the plans back on the homepage
+(see `public/index.html` in commit f2f7077).
 
 ### 7. ID checks (Didit)
 1. Sign up at didit.me. Create a **workflow** with ID document + selfie (liveness) checks.
@@ -136,7 +117,7 @@ Never in offers, chats, sign-up, settings or payment pages.
 | `public/lib/` | Photo checker (nsfwjs) and photo cropper (cropperjs), with their licenses |
 | `app/services/Store.java` | All the rules: accounts, chains, plans, offers, trades, reviews, moderation |
 | `app/services/AiJudge.java` | The AI reviewer (Anthropic API) |
-| `app/services/Paddle.java`, `Didit.java`, `GoogleAuth.java` | Payments, ID checks, Google sign-in |
+| `app/services/Safepay.java`, `Didit.java`, `GoogleAuth.java` | Payments, ID checks, Google sign-in |
 | `app/services/JdbcDocStore.java` | Saving to the database (H2 or PostgreSQL) |
 | `app/services/Mailer.java` | Sending emails through Brevo |
 | `app/services/ContentRules.java` | Banned and restricted items |

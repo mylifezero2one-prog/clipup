@@ -16,17 +16,14 @@ POST    /api/do/:action            controllers.ApiController.doAction(action: St
 POST    /api/place                 controllers.ApiController.place(request: Request)
 POST    /api/offers/:id/:action    controllers.ApiController.offerAction(id: String, action: String, request: Request)
 
-# ID check (Didit) and plans (Paddle)
+# ID check (Didit) and plans (Safepay)
 POST    /api/id/start              controllers.ApiController.idStart(request: Request)
 POST    /api/id/refresh            controllers.ApiController.idRefresh(request: Request)
-POST    /api/plan/manage           controllers.ApiController.managePlan(request: Request)
 POST    /api/pay/start             controllers.ApiController.payStart(request: Request)
 POST    /api/pay/check             controllers.ApiController.payCheck(request: Request)
 POST    /api/plan/cancel           controllers.ApiController.cancelPlan(request: Request)
 + nocsrf
 POST    /webhooks/safepay          controllers.ApiController.safepayWebhook(request: Request)
-+ nocsrf
-POST    /webhooks/paddle           controllers.ApiController.paddleWebhook(request: Request)
 + nocsrf
 POST    /webhooks/didit            controllers.ApiController.diditWebhook(request: Request)
 

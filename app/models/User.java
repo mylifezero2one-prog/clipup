@@ -46,8 +46,6 @@ public class User {
     /** When the paid period ends (ms). */
     public long planUntil;
     public boolean planCancelling;
-    public String paddleCustomer = "";
-    public String paddleSubscription = "";
     /** The Safepay subscription that is being charged now, or empty. */
     public String safepaySubscription = "";
     /** Safepay payments started but not confirmed yet: our reference -> product (for one-time payments "product|tracker"). */

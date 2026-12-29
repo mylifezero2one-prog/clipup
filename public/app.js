@@ -618,7 +618,7 @@ function settings(m){const me=ME();
   if(paidOn()||me.plan.name!=="free")sec("Plan",c=>{const pl=me.plan;
     c.appendChild(el("p","",planName(pl.name)+" plan"+(pl.name!=="free"?" · "+(pl.interval==="year"?"yearly":"monthly")+" · "+(pl.cancelling?"ends ":"renews ")+new Date(pl.until-86400000).toLocaleDateString():"")));
     c.appendChild(el("p","mut",pl.active+" of "+pl.limit+(pl.limit===1?" item":" items")+" in use"));
-    c.appendChild(row(btn("pill",pl.name==="free"?"See Pro and Max":"See plans",()=>goPage("plans")),pl.manage?btn("pill g","Manage or cancel plan",()=>api("/api/plan/manage",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message))):pl.cancel?btn("pill g","Cancel plan",cancelPlanModal):null))});
+    c.appendChild(row(btn("pill",pl.name==="free"?"See Pro and Max":"See plans",()=>goPage("plans")),pl.cancel?btn("pill g","Cancel plan",cancelPlanModal):null))});
   sec("Security",c=>{c.appendChild(el("p","mut",(me.google?"Signed in with Google. ":"")+(me.hasPassword?"You have a password.":"No password set.")));
     c.appendChild(row(btn("pill g",me.hasPassword?"Change password":"Set a password",passwordModal)))});
   sec("Account",c=>{c.appendChild(row(btn("pill g","Log out",logout),btn("pill g danger","Delete account",deleteModal)))})}
@@ -637,17 +637,11 @@ function deleteModal(){const has=ME().hasPassword;modal(s=>{s.appendChild(el("h2
   s.appendChild(row(btn("pill danger-solid","Delete my account",()=>doA("deleteAccount",has?{password:p.value}:{confirm:p.value.trim()},"Your account was deleted.",closeM)),btn("pill g","Cancel",closeM)))})}
 function confirmModal(title,text,yes,fn){modal(s=>{s.appendChild(el("h2","",title));s.appendChild(el("p","mut",text));s.appendChild(row(btn("pill",yes,fn),btn("pill g","Cancel",closeM)))})}
 
-/* ---------- Plans and payments (Paddle) ---------- */
-let paddleReady=null;
-function paddle(){const cfg=S.services&&S.services.paddle;if(!cfg)return Promise.reject(new Error("Payments are coming soon."));
-  if(!paddleReady)paddleReady=loadScript("https://cdn.paddle.com/paddle/v2/paddle.js").then(()=>{
-    if(cfg.token.startsWith("test_"))Paddle.Environment.set("sandbox");
-    Paddle.Initialize({token:cfg.token,eventCallback:e=>{if(e&&e.name==="checkout.completed"){toast("Payment received. Updating your account…");let n=0;const t=setInterval(()=>{poll();if(++n>10)clearInterval(t)},2000)}}})});
-  return paddleReady}
-/** Payments are open to this member, through Safepay or Paddle. */
+/* ---------- Plans and payments (Safepay) ---------- */
 /** Paid features shown at all? Off while clipup is free (PAID_FEATURES). */
 function paidOn(){return !!(S.services&&S.services.paid)}
-function payOn(){return !!(S.services&&(S.services.safepay||S.services.paddle))}
+/** Payments are open to this member. */
+function payOn(){return !!(S.services&&S.services.safepay)}
 function safepayGo(product){toast("Opening the payment page…");api("/api/pay/start",{product:product}).then(j=>{location.href=j.url}).catch(e=>toast(e.message))}
 function cancelPlanModal(){const pl=ME().plan;confirmModal("Cancel your plan?","It won't renew. You keep "+planName(pl.name)+" until "+new Date(pl.until-86400000).toLocaleDateString()+".","Cancel my plan",
   ()=>api("/api/plan/cancel",{}).then(j=>{closeM();setState(j);toast("Your plan won't renew.")}).catch(e=>toast(e.message)))}
@@ -666,8 +660,7 @@ function paidReturn(){const p=new URLSearchParams(location.search).get("paid");i
       if(++n<10)setTimeout(look,3000);else if(j.me.plan.name==="free"&&!j.me.id.credits)toast("We're still waiting for Safepay. Your account updates by itself once the payment is confirmed.")}).catch(()=>{if(++n<10)setTimeout(look,3000)})};
   api("/api/state").then(j=>{if(j.signedIn)before=sum(j.me);look()}).catch(look)}
 function checkout(product){if(S.services&&S.services.safepay){safepayGo(product);return}
-  const cfg=S.services&&S.services.paddle;if(!cfg){toast("Payments are coming soon.");return}
-  paddle().then(()=>Paddle.Checkout.open({items:[{priceId:cfg.prices[product],quantity:1}],customer:{email:ME().email},customData:{user:ME().name}})).catch(e=>toast(e.message||"Checkout couldn't open. Try again."))}
+  toast("Payments are coming soon.")}
 function plans(m){const me=ME(),cur=me.plan.name;
   if(!paidOn()){m.appendChild(el("h2","","clipup is free"));m.appendChild(el("p","mut","There is nothing to buy. List an item and start trading."));m.appendChild(row(btn("pill","Go to My chain",()=>goPage("chain"))));return}
   m.appendChild(el("h2","","Plans"));m.appendChild(el("p","mut","Trade more items at once, see who views them, and more."));
@@ -679,8 +672,7 @@ function plans(m){const me=ME(),cur=me.plan.name;
     const ul=el("ul");perks.forEach(p=>ul.appendChild(el("li","",p)));c.appendChild(ul);
     if(cur===key)c.appendChild(el("div","tag accepted","Your plan"));
     else if(key!=="free"&&!payOn()){const b=btn("pill","Coming soon",()=>{});b.disabled=true;c.appendChild(b)}
-    else if(key!=="free"){const b=btn("pill",cur==="free"?"Get "+title:"Switch to "+title,()=>{if(cur!=="free"&&me.plan.manage){api("/api/plan/manage",{}).then(j=>{location.href=j.url}).catch(e=>toast(e.message));return}
-      const prod=key+(planYearly?"_year":"_month");
+    else if(key!=="free"){const b=btn("pill",cur==="free"?"Get "+title:"Switch to "+title,()=>{const prod=key+(planYearly?"_year":"_month");
       if(cur!=="free"){confirmModal("Switch to "+title+"?","You pay for "+title+" today and it starts right away. Your "+planName(cur)+" plan stops, and unused days aren't refunded automatically.","Continue",()=>{closeM();checkout(prod)});return}
       checkout(prod)});c.appendChild(b)}
     grid.appendChild(c)};

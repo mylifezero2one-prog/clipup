@@ -76,7 +76,7 @@ public class Store {
     public record Login(String name, int version) {}
 
     /** The site-wide services the page needs to know about. */
-    public record Services(String googleClientId, boolean ids, ObjectNode paddle, String adsClient, String adsSlot, boolean didit) {}
+    public record Services(String googleClientId, String adsClient, String adsSlot, boolean didit) {}
 
     private final ObjectMapper om = new ObjectMapper()
         .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
@@ -84,7 +84,6 @@ public class Store {
     private final DocStore db;
     private final Mailer mailer;
     private final Judge judge;
-    private final Paddle paddle;
     private final Services services;
     private Pusher pusher = Pusher.OFF;
     /** Null when this Store was made without Safepay. */
@@ -102,10 +101,9 @@ public class Store {
     private final boolean paid;
 
     @Inject
-    public Store(Config config, JdbcDocStore db, Mailer mailer, AiJudge judge, Paddle paddle, GoogleAuth google, Didit didit, Pusher pusher, Safepay safepay) {
-        this(config, (DocStore) db, mailer, judge, paddle,
-            new Services(google.live() ? google.clientId() : "", didit.live() && paddle.checkoutOpen(),
-                paddle.checkoutOpen() ? paddle.pageConfig() : null, get(config, "clipup.ads.client"), get(config, "clipup.ads.slot"), didit.live()));
+    public Store(Config config, JdbcDocStore db, Mailer mailer, AiJudge judge, GoogleAuth google, Didit didit, Pusher pusher, Safepay safepay) {
+        this(config, (DocStore) db, mailer, judge,
+            new Services(google.live() ? google.clientId() : "", get(config, "clipup.ads.client"), get(config, "clipup.ads.slot"), didit.live()));
         this.pusher = pusher;
         this.safepay = safepay;
         if (safepay.hasKeys()) {
@@ -116,11 +114,10 @@ public class Store {
         timer.scheduleAtFixedRate(this::sweep, 5, 60, TimeUnit.MINUTES);
     }
 
-    public Store(Config config, DocStore db, Mailer mailer, Judge judge, Paddle paddle, Services services) {
+    public Store(Config config, DocStore db, Mailer mailer, Judge judge, Services services) {
         this.db = db;
         this.mailer = mailer;
         this.judge = judge;
-        this.paddle = paddle;
         this.services = services;
         this.paid = config.hasPath("clipup.paid") && config.getBoolean("clipup.paid");
         load();
@@ -1495,62 +1492,6 @@ public class Store {
         }
     }
 
-    // ---------- payments (Paddle) ----------
-
-    /** Who to send to Paddle's portal: [customer id, subscription id]. */
-    public synchronized String[] paddleIds(String name) {
-        User u = real(name);
-        return new String[] {u.paddleCustomer, u.paddleSubscription};
-    }
-
-    /** Applies a verified Paddle webhook event. */
-    public synchronized void paddleEvent(JsonNode e) {
-        String type = e.path("event_type").asText("");
-        JsonNode data = e.path("data");
-        String userName = data.path("custom_data").path("user").asText("");
-        User u = d.users.get(userName);
-        if (u == null) {
-            log.warn("Paddle event {} for unknown member '{}'", type, userName);
-            return;
-        }
-        String eventKey = "paddle:" + e.path("event_id").asText(data.path("id").asText("") + ":" + type);
-        if (d.meta.containsKey(eventKey)) return; // already handled
-        if (type.equals("transaction.completed")) {
-            for (JsonNode it : data.path("items")) {
-                if ("idcheck".equals(paddle.productFor(it.path("price").path("id").asText("")))) {
-                    u.idCredits += 2; // one check and one free retry
-                    count("idPurchases");
-                }
-            }
-            if (!data.path("customer_id").asText("").isEmpty()) u.paddleCustomer = data.path("customer_id").asText();
-        } else if (type.startsWith("subscription.")) {
-            String product = null;
-            for (JsonNode it : data.path("items")) {
-                String p = paddle.productFor(it.path("price").path("id").asText(""));
-                if (p != null && !p.equals("idcheck")) product = p;
-            }
-            String status = data.path("status").asText("");
-            u.paddleCustomer = data.path("customer_id").asText(u.paddleCustomer);
-            u.paddleSubscription = data.path("id").asText(u.paddleSubscription);
-            if (product != null && (status.equals("active") || status.equals("trialing") || status.equals("past_due"))) {
-                String[] pi = product.split("_");
-                u.plan = pi[0];
-                u.planInterval = pi[1];
-                long ends = time(data.path("current_billing_period").path("ends_at").asText(""));
-                u.planUntil = ends > 0 ? ends + DAY_MS : System.currentTimeMillis() + 32 * DAY_MS;
-                u.planCancelling = "cancel".equals(data.path("scheduled_change").path("action").asText(""));
-            } else if (status.equals("canceled") || status.equals("paused")) {
-                u.planUntil = Math.min(u.planUntil, System.currentTimeMillis());
-                u.planCancelling = false;
-            }
-            refreshPlan(u);
-        }
-        d.meta.put(eventKey, System.currentTimeMillis());
-        long cutoff = System.currentTimeMillis() - 60 * DAY_MS;
-        d.meta.entrySet().removeIf(en -> en.getKey().startsWith("paddle:") && en.getValue() < cutoff);
-        persist();
-    }
-
     // ---------- payments (Safepay) ----------
 
     /** Whether this member can pay through Safepay. In test mode only the owner can, so nobody gets a plan with a test card. */
@@ -1598,7 +1539,6 @@ public class Store {
             if (!Safepay.isProduct(product)) throw new ApiException("Pick a plan first.");
             if (idcheck && !services.didit()) throw new ApiException("ID checks aren't available yet.");
             if (idcheck && (u.idVerified || u.idCredits > 0)) throw new ApiException("You already have an ID check.");
-            if (!idcheck && !u.paddleSubscription.isEmpty()) throw new ApiException("Cancel your current plan first.");
         }
         String ref = "cu_" + System.currentTimeMillis() + "_" + UUID.randomUUID();
         String site = mailer.baseUrl(baseUrl);
@@ -1930,7 +1870,6 @@ public class Store {
         pl.put("active", me.activeChains());
         pl.put("boosts", (plan.equals("max") ? me.boostCredits : 0) + me.bonusBoosts);
         pl.put("bonus", me.bonusBoosts);
-        pl.put("manage", !me.paddleSubscription.isEmpty());
         pl.put("cancel", !me.safepaySubscription.isEmpty());
         pl.put("waiting", !me.payRefs.isEmpty());
         ObjectNode id = m.putObject("id");
@@ -1966,9 +1905,8 @@ public class Store {
         sv.put("google", services.googleClientId());
         sv.put("paid", paid);
         boolean sp = safepayFor(me);
-        sv.put("ids", services.ids() || (sp && services.didit()));
+        sv.put("ids", sp && services.didit());
         if (sp) sv.putObject("safepay").put("test", safepay.sandbox());
-        if (services.paddle() != null) sv.set("paddle", services.paddle());
         if (!plan.equals("max") && !services.adsClient().isEmpty()) {
             sv.putObject("ads").put("client", services.adsClient()).put("slot", services.adsSlot());
         }
